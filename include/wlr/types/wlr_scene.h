@@ -143,11 +143,13 @@ struct wlr_scene_surface {
 	} WLR_PRIVATE;
 };
 
+struct wlr_scene_subsurface_tree_surface;
 struct wlr_scene_subsurface_tree {
 	struct wlr_scene_tree *tree;
 
 	struct {
 		struct wl_list surfaces;
+		struct wlr_scene_subsurface_tree_surface *root;
 	} WLR_PRIVATE;
 };
 
@@ -706,7 +708,7 @@ struct wlr_scene_subsurface_tree *wlr_scene_subsurface_tree_create(
  *
  * A NULL or empty clip will disable clipping
  */
-void wlr_scene_subsurface_tree_set_clip(struct wlr_scene_node *node,
+void wlr_scene_subsurface_tree_set_clip(struct wlr_scene_subsurface_tree *tree,
 	const struct wlr_box *clip);
 
 /**
