@@ -1781,10 +1781,12 @@ static void scene_output_handle_commit(struct wl_listener *listener, void *data)
 		wlr_output_schedule_frame(scene_output->output);
 	}
 
-	// Next time the output is enabled, try to re-apply the gamma LUT
+	// Next time the output is enabled, try to re-apply the gamma LUT. There is
+	// nothing to re-apply if no client has set one.
 	if (scene_output->scene->gamma_control_manager_v1 &&
 			(state->committed & WLR_OUTPUT_STATE_ENABLED) &&
-			!scene_output->output->enabled) {
+			!scene_output->output->enabled &&
+			scene_output->gamma_lut_color_transform != NULL) {
 		scene_output->gamma_lut_changed = true;
 	}
 }
