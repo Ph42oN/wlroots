@@ -247,6 +247,7 @@ struct wlr_xwayland_surface {
 		struct wl_listener surface_commit;
 		struct wl_listener surface_map;
 		struct wl_listener surface_unmap;
+		bool destroyed;
 	} WLR_PRIVATE;
 };
 

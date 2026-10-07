@@ -592,6 +592,10 @@ static void xwm_surface_activate(struct wlr_xwm *xwm,
 }
 
 static void xsurface_set_net_wm_state(struct wlr_xwayland_surface *xsurface) {
+	if (xsurface->destroyed) {
+		return;
+	}
+
 	struct wlr_xwm *xwm = xsurface->xwm;
 
 	// EWMH says _NET_WM_STATE should be unset if the window is withdrawn
@@ -680,6 +684,7 @@ static void xwayland_surface_dissociate(struct wlr_xwayland_surface *xsurface) {
 }
 
 static void xwayland_surface_destroy(struct wlr_xwayland_surface *xsurface) {
+	xsurface->destroyed = true;
 	xwayland_surface_dissociate(xsurface);
 
 	wl_signal_emit_mutable(&xsurface->events.destroy, NULL);
@@ -1371,12 +1376,12 @@ static void xwm_handle_create_notify(struct wlr_xwm *xwm,
 
 static void xwm_handle_destroy_notify(struct wlr_xwm *xwm,
 		xcb_destroy_notify_event_t *ev) {
+	xwm_handle_selection_destroy_notify(xwm, ev);
 	struct wlr_xwayland_surface *xsurface = lookup_surface(xwm, ev->window);
 	if (xsurface == NULL) {
 		return;
 	}
 	xwayland_surface_destroy(xsurface);
-	xwm_handle_selection_destroy_notify(xwm, ev);
 }
 
 static void xwm_handle_configure_request(struct wlr_xwm *xwm,
@@ -1568,6 +1573,14 @@ static void xwm_handle_unmap_notify(struct wlr_xwm *xwm,
 	if (xsurface == NULL) {
 		return;
 	}
+
+	xcb_get_geometry_reply_t *reply = xcb_get_geometry_reply(xwm->xcb_conn,
+		xcb_get_geometry(xwm->xcb_conn, xsurface->window_id), NULL);
+	if (reply == NULL) {
+		xwayland_surface_destroy(xsurface);
+		return;
+	}
+	free(reply);
 
 	xwayland_surface_dissociate(xsurface);
 
