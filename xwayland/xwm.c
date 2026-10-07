@@ -282,8 +282,14 @@ static struct wlr_xwayland_surface *xwayland_surface_create(
 		return NULL;
 	}
 
-	xcb_get_geometry_cookie_t geometry_cookie =
-		xcb_get_geometry(xwm->xcb_conn, window_id);
+	xcb_get_geometry_reply_t *geometry_reply = xcb_get_geometry_reply(xwm->xcb_conn,
+		xcb_get_geometry(xwm->xcb_conn, window_id), NULL);
+	if (geometry_reply == NULL) {
+		free(surface);
+		return NULL;
+	}
+	surface->has_alpha = geometry_reply->depth == 32;
+	free(geometry_reply);
 
 	xcb_res_query_client_ids_cookie_t client_id_cookie = { 0 };
 	if (xwm->xres) {
@@ -352,13 +358,6 @@ static struct wlr_xwayland_surface *xwayland_surface_create(
 	wl_signal_init(&surface->events.grab_focus);
 	wl_signal_init(&surface->events.map_request);
 	wl_signal_init(&surface->events.ping_timeout);
-
-	xcb_get_geometry_reply_t *geometry_reply =
-		xcb_get_geometry_reply(xwm->xcb_conn, geometry_cookie, NULL);
-	if (geometry_reply != NULL) {
-		surface->has_alpha = geometry_reply->depth == 32;
-	}
-	free(geometry_reply);
 
 	if (xwm->shape_input_supported) {
 		xcb_shape_select_input(xwm->xcb_conn, window_id, true);
