@@ -273,6 +273,25 @@ static void read_surface_client_id(struct wlr_xwm *xwm,
 	free(reply);
 }
 
+static void xwm_handle_xcb_error(struct wlr_xwm *xwm, xcb_value_error_t *ev);
+
+static bool xwm_check_window_request(struct wlr_xwm *xwm, xcb_void_cookie_t cookie) {
+	xcb_generic_error_t *error = xcb_request_check(xwm->xcb_conn, cookie);
+	if (error == NULL) {
+		return true;
+	}
+	if (error->error_code == XCB_WINDOW) {
+		struct wlr_xwayland_surface *surface = lookup_surface(xwm, error->resource_id);
+		if (surface != NULL) {
+			surface->destroyed = true;
+		}
+	} else {
+		xwm_handle_xcb_error(xwm, (xcb_value_error_t *)error);
+	}
+	free(error);
+	return false;
+}
+
 static struct wlr_xwayland_surface *xwayland_surface_create(
 		struct wlr_xwm *xwm, xcb_window_t window_id, int16_t x, int16_t y,
 		uint16_t width, uint16_t height, bool override_redirect) {
@@ -282,9 +301,17 @@ static struct wlr_xwayland_surface *xwayland_surface_create(
 		return NULL;
 	}
 
+	uint32_t values[1];
+	values[0] =
+		XCB_EVENT_MASK_FOCUS_CHANGE |
+		XCB_EVENT_MASK_PROPERTY_CHANGE;
+	xcb_void_cookie_t cookie = xcb_change_window_attributes_checked(xwm->xcb_conn,
+		window_id, XCB_CW_EVENT_MASK, values);
 	xcb_get_geometry_reply_t *geometry_reply = xcb_get_geometry_reply(xwm->xcb_conn,
 		xcb_get_geometry(xwm->xcb_conn, window_id), NULL);
-	if (geometry_reply == NULL) {
+	bool success = xwm_check_window_request(xwm, cookie);
+	if (!success || geometry_reply == NULL) {
+		free(geometry_reply);
 		free(surface);
 		return NULL;
 	}
@@ -299,13 +326,6 @@ static struct wlr_xwayland_surface *xwayland_surface_create(
 		};
 		client_id_cookie = xcb_res_query_client_ids(xwm->xcb_conn, 1, &spec);
 	}
-
-	uint32_t values[1];
-	values[0] =
-		XCB_EVENT_MASK_FOCUS_CHANGE |
-		XCB_EVENT_MASK_PROPERTY_CHANGE;
-	xcb_change_window_attributes(xwm->xcb_conn, window_id,
-		XCB_CW_EVENT_MASK, values);
 
 	surface->xwm = xwm;
 	surface->window_id = window_id;
@@ -1494,6 +1514,9 @@ static void xsurface_set_wm_state(struct wlr_xwayland_surface *xsurface) {
 
 void wlr_xwayland_surface_restack(struct wlr_xwayland_surface *xsurface,
 		struct wlr_xwayland_surface *sibling, enum xcb_stack_mode_t mode) {
+	if (xsurface->destroyed || (sibling != NULL && sibling->destroyed)) {
+		return;
+	}
 	struct wlr_xwm *xwm = xsurface->xwm;
 	uint32_t values[2];
 	size_t idx = 0;
@@ -1517,7 +1540,11 @@ void wlr_xwayland_surface_restack(struct wlr_xwayland_surface *xsurface,
 	}
 	values[idx++] = mode;
 
-	xcb_configure_window(xwm->xcb_conn, xsurface->window_id, flags, values);
+	xcb_void_cookie_t cookie = xcb_configure_window_checked(xwm->xcb_conn,
+		xsurface->window_id, flags, values);
+	if (!xwm_check_window_request(xwm, cookie)) {
+		return;
+	}
 
 	wl_list_remove(&xsurface->stack_link);
 
@@ -2329,20 +2356,27 @@ void wlr_xwayland_surface_activate(struct wlr_xwayland_surface *xsurface,
 
 void wlr_xwayland_surface_configure(struct wlr_xwayland_surface *xsurface,
 		int16_t x, int16_t y, uint16_t width, uint16_t height) {
+	if (xsurface->destroyed) {
+		return;
+	}
 	int old_w = xsurface->width;
 	int old_h = xsurface->height;
-
-	xsurface->x = x;
-	xsurface->y = y;
-	xsurface->width = width;
-	xsurface->height = height;
 
 	struct wlr_xwm *xwm = xsurface->xwm;
 	uint32_t mask = XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
 		XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT |
 		XCB_CONFIG_WINDOW_BORDER_WIDTH;
 	uint32_t values[] = {x, y, width, height, 0};
-	xcb_configure_window(xwm->xcb_conn, xsurface->window_id, mask, values);
+	xcb_void_cookie_t cookie = xcb_configure_window_checked(xwm->xcb_conn,
+		xsurface->window_id, mask, values);
+	if (!xwm_check_window_request(xwm, cookie)) {
+		return;
+	}
+
+	xsurface->x = x;
+	xsurface->y = y;
+	xsurface->width = width;
+	xsurface->height = height;
 
 	// If the window size did not change, then we cannot rely on
 	// the X server to generate a ConfigureNotify event. Instead,
@@ -2360,10 +2394,11 @@ void wlr_xwayland_surface_configure(struct wlr_xwayland_surface *xsurface,
 			.height = height,
 		};
 
-		xwm_send_event_with_size(xwm->xcb_conn, 0, xsurface->window_id,
-			XCB_EVENT_MASK_STRUCTURE_NOTIFY,
-			&configure_notify,
-			sizeof(configure_notify));
+		char event[32] = {0};
+		memcpy(event, &configure_notify, sizeof(configure_notify));
+		cookie = xcb_send_event_checked(xwm->xcb_conn, 0, xsurface->window_id,
+			XCB_EVENT_MASK_STRUCTURE_NOTIFY, event);
+		xwm_check_window_request(xwm, cookie);
 	}
 
 	xwm_schedule_flush(xwm);
