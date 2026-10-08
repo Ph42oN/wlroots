@@ -1170,7 +1170,7 @@ static bool drm_connector_set_cursor(struct wlr_output *output,
 		if (drm->mgpu_renderer.wlr_rend) {
 			struct wlr_drm_format format = {0};
 			if (!drm_plane_pick_render_format(plane, &format, &drm->mgpu_renderer)) {
-				wlr_log(WLR_ERROR, "Failed to pick cursor plane format");
+				wlr_drm_conn_log(conn, WLR_DEBUG, "Failed to pick cursor plane format");
 				return false;
 			}
 
