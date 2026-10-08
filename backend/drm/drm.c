@@ -1282,6 +1282,11 @@ static const struct wlr_drm_format_set *drm_connector_get_cursor_formats(
 		return NULL;
 	}
 	if (conn->backend->mgpu_renderer.wlr_rend) {
+		struct wlr_drm_format format = {0};
+		if (!drm_plane_pick_render_format(plane, &format, &conn->backend->mgpu_renderer)) {
+			return NULL;
+		}
+		wlr_drm_format_finish(&format);
 		return &conn->backend->mgpu_formats;
 	}
 	return &plane->formats;
