@@ -5,6 +5,8 @@
 
 struct wlr_scene *scene_node_get_root(struct wlr_scene_node *node);
 
+bool scene_node_is_tree(const struct wlr_scene_node *node);
+
 bool scene_node_get_extents(struct wlr_scene_node *node, struct wlr_box *box);
 
 typedef bool (*scene_node_box_iterator_func_t)(struct wlr_scene_node *node, void *data);

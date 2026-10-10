@@ -27,6 +27,30 @@ static bool check_extents(struct wlr_scene_node *node,
 	return true;
 }
 
+static bool check_node_at(struct wlr_scene_node *root, double lx, double ly,
+		struct wlr_scene_node *expected, double nx, double ny) {
+	double node_x, node_y;
+	struct wlr_scene_node *node = wlr_scene_node_at(root, lx, ly, &node_x, &node_y);
+
+	if (node != expected) {
+		fprintf(stderr, "Expected node %p at (%g, %g), but got node %p\n",
+				(void *)expected, lx, ly, (void *)node);
+		return false;
+	}
+
+	if (node == NULL) {
+		return true;
+	}
+
+	if (node_x != nx || node_y != ny) {
+		fprintf(stderr, "Expected node-local coordinates (%g, %g) at (%g, %g), but got (%g, %g)\n",
+			nx, ny, lx, ly, node_x, node_y);
+		return false;
+	}
+
+	return true;
+}
+
 static void test_scene_node_extents(struct wlr_scene_node *(*create_node)(
 			struct wlr_scene_tree *parent, int width, int height)) {
 	struct wlr_scene *scene = wlr_scene_create();
@@ -509,6 +533,355 @@ static void test_nodes_in_box_early_exit(void) {
 	wlr_scene_node_destroy(&scene->tree.node);
 }
 
+static void test_transformed_scene_rect_quadrants(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+
+	struct wlr_scene_node *q0 = create_scene_rect(&transform->tree, 8, 6);
+	wlr_scene_node_set_position(q0, 0, 0);
+
+	struct wlr_scene_node *q1 = create_scene_rect(&transform->tree, 8, 6);
+	wlr_scene_node_set_position(q1, 8, 0);
+
+	struct wlr_scene_node *q2 = create_scene_rect(&transform->tree, 8, 6);
+	wlr_scene_node_set_position(q2, 8, 6);
+
+	struct wlr_scene_node *q3 = create_scene_rect(&transform->tree, 8, 6);
+	wlr_scene_node_set_position(q3, 0, 6);
+
+	assert(check_extents(q0, 0, 0, 8, 6));
+	assert(check_extents(q1, 8, 0, 16, 6));
+	assert(check_extents(q2, 8, 6, 16, 12));
+	assert(check_extents(q3, 0, 6, 8, 12));
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.width = 16,
+		.height = 12,
+	});
+
+	assert(check_extents(q0, 0, 0, 8, 6));
+	assert(check_extents(q1, 8, 0, 16, 6));
+	assert(check_extents(q2, 8, 6, 16, 12));
+	assert(check_extents(q3, 0, 6, 8, 12));
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.width = 32,
+		.height = 24,
+	});
+
+	assert(check_extents(q0, 0, 0, 16, 12));
+	assert(check_extents(q1, 16, 0, 32, 12));
+	assert(check_extents(q2, 16, 12, 32, 24));
+	assert(check_extents(q3, 0, 12, 16, 24));
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.x = 1,
+		.y = 1,
+		.width = 32,
+		.height = 24,
+	});
+
+	assert(check_extents(q0, 1, 1, 17, 13));
+	assert(check_extents(q1, 17, 1, 33, 13));
+	assert(check_extents(q2, 17, 13, 33, 25));
+	assert(check_extents(q3, 1, 13, 17, 25));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
+// A transform without a dst_box behaves like a plain tree
+static void test_transformed_scene_empty_dst_box(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+	wlr_scene_node_set_position(&transform->node, 10, 20);
+
+	struct wlr_scene_node *rect = create_scene_rect(&transform->tree, 8, 8);
+	wlr_scene_node_set_position(rect, 2, 3);
+
+	assert(check_extents(rect, 12, 23, 20, 31));
+	assert(check_extents(&transform->node, 12, 23, 20, 31));
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.width = 16,
+		.height = 16,
+	});
+	assert(check_extents(rect, 10, 20, 26, 36));
+
+	// Clearing the dst_box restores the identity transform
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){0});
+	assert(check_extents(rect, 12, 23, 20, 31));
+	assert(check_extents(&transform->node, 12, 23, 20, 31));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
+static void test_transformed_scene_source_box_offset(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+
+	struct wlr_scene_node *a = create_scene_rect(&transform->tree, 8, 6);
+	wlr_scene_node_set_position(a, 4, 2);
+	struct wlr_scene_node *b = create_scene_rect(&transform->tree, 8, 6);
+	wlr_scene_node_set_position(b, 12, 8);
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.x = 10,
+		.y = 20,
+		.width = 32,
+		.height = 24,
+	});
+
+	assert(check_extents(a, 10, 20, 26, 32));
+	assert(check_extents(b, 26, 32, 42, 44));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
+// Adding a child that grows the source box changes the scale of its siblings
+static void test_transformed_scene_add_child(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.width = 16,
+		.height = 16,
+	});
+
+	struct wlr_scene_node *a = create_scene_rect(&transform->tree, 8, 8);
+	assert(check_extents(a, 0, 0, 16, 16));
+
+	struct wlr_scene_node *b = create_scene_rect(&transform->tree, 8, 8);
+	wlr_scene_node_set_position(b, 8, 8);
+
+	assert(check_extents(b, 8, 8, 16, 16));
+	assert(check_extents(a, 0, 0, 8, 8));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
+// Resizing the only child changes the scale of that child
+static void test_transformed_scene_resize_child(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.width = 16,
+		.height = 16,
+	});
+
+	struct wlr_scene_rect *rect = wlr_scene_rect_create(&transform->tree,
+		8, 8, (float[4]){0});
+	assert(check_extents(&rect->node, 0, 0, 16, 16));
+
+	// The rect always fills the dst_box
+	wlr_scene_rect_set_size(rect, 16, 16);
+	assert(check_extents(&rect->node, 0, 0, 16, 16));
+
+	wlr_scene_rect_set_size(rect, 4, 4);
+	assert(check_extents(&rect->node, 0, 0, 16, 16));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
+// Moving a child that changes the source box changes the scale of its siblings
+static void test_transformed_scene_move_child(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+
+	struct wlr_scene_node *a = create_scene_rect(&transform->tree, 8, 8);
+	struct wlr_scene_node *b = create_scene_rect(&transform->tree, 8, 8);
+	wlr_scene_node_set_position(b, 8, 8);
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.width = 16,
+		.height = 16,
+	});
+
+	assert(check_extents(a, 0, 0, 8, 8));
+	assert(check_extents(b, 8, 8, 16, 16));
+
+	wlr_scene_node_set_position(b, 24, 24);
+
+	assert(check_extents(b, 12, 12, 16, 16));
+	assert(check_extents(a, 0, 0, 4, 4));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
+// Disabling or destroying a child that shrinks the source box changes the
+// scale of its siblings
+static void test_transformed_scene_remove_child(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+
+	struct wlr_scene_node *a = create_scene_rect(&transform->tree, 8, 8);
+	struct wlr_scene_node *b = create_scene_rect(&transform->tree, 8, 8);
+	wlr_scene_node_set_position(b, 8, 8);
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.width = 16,
+		.height = 16,
+	});
+
+	assert(check_extents(a, 0, 0, 8, 8));
+
+	wlr_scene_node_set_enabled(b, false);
+	assert(check_extents(a, 0, 0, 16, 16));
+
+	wlr_scene_node_set_enabled(b, true);
+	assert(check_extents(a, 0, 0, 8, 8));
+
+	wlr_scene_node_destroy(b);
+	assert(check_extents(a, 0, 0, 16, 16));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
+// The extents of a plain tree within a scaled transform are scaled, including
+// the offset of the tree's children
+static void test_transformed_scene_nested_tree(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+
+	create_scene_rect(&transform->tree, 10, 10);
+
+	struct wlr_scene_tree *tree = wlr_scene_tree_create(&transform->tree);
+	struct wlr_scene_node *rect = create_scene_rect(tree, 10, 10);
+	wlr_scene_node_set_position(rect, 10, 10);
+
+	// The source box is 20x20, so the scale is 2
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.width = 40,
+		.height = 40,
+	});
+
+	assert(check_extents(rect, 20, 20, 40, 40));
+	assert(check_extents(&tree->node, 20, 20, 40, 40));
+
+	assert(check_node_at(&scene->tree.node, 35, 35, rect, 7.5, 7.5));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
+// The extents of a transform within a scaled transform are scaled, including
+// the dst_box offset
+static void test_transformed_scene_nested_transform(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *outer = wlr_scene_transform_create(&scene->tree);
+	assert(outer);
+
+	struct wlr_scene_node *outer_rect = create_scene_rect(&outer->tree, 10, 10);
+
+	struct wlr_scene_transform *inner = wlr_scene_transform_create(&outer->tree);
+	assert(inner);
+
+	struct wlr_scene_node *inner_rect = create_scene_rect(&inner->tree, 20, 20);
+
+	// The inner rect is scaled by 1/4 into the inner dst_box
+	wlr_scene_transform_set_dst_box(inner, &(struct wlr_box){
+		.x = 5,
+		.y = 5,
+		.width = 5,
+		.height = 5,
+	});
+
+	// The outer source box is 10x10, so the outer scale is 2
+	wlr_scene_transform_set_dst_box(outer, &(struct wlr_box){
+		.width = 20,
+		.height = 20,
+	});
+
+	assert(check_extents(outer_rect, 0, 0, 20, 20));
+	assert(check_extents(inner_rect, 10, 10, 20, 20));
+	assert(check_extents(&inner->node, 10, 10, 20, 20));
+	assert(check_extents(&outer->node, 0, 0, 20, 20));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
+// Adjacent children are scaled such that they still tile the dst_box without
+// gaps or overlaps, even when the scale is not an integer
+static void test_transformed_scene_fractional_scale(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+
+	struct wlr_scene_node *a = create_scene_rect(&transform->tree, 5, 15);
+	struct wlr_scene_node *b = create_scene_rect(&transform->tree, 5, 15);
+	wlr_scene_node_set_position(b, 5, 0);
+	struct wlr_scene_node *c = create_scene_rect(&transform->tree, 5, 15);
+	wlr_scene_node_set_position(c, 10, 0);
+
+	// The scale is 2/3, so the edges at 5 and 10 map to 3.33 and 6.67
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.width = 10,
+		.height = 10,
+	});
+
+	assert(check_extents(a, 0, 0, 3, 10));
+	assert(check_extents(b, 3, 0, 7, 10));
+	assert(check_extents(c, 7, 0, 10, 10));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
+// Node-local coordinates returned by wlr_scene_node_at are in the node's own
+// coordinate space, i.e. before scaling
+static void test_transformed_scene_node_at(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+
+	struct wlr_scene_node *rect = create_scene_rect(&transform->tree, 10, 10);
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.x = 4,
+		.y = 4,
+		.width = 20,
+		.height = 20,
+	});
+
+	assert(check_extents(rect, 4, 4, 24, 24));
+
+	assert(check_node_at(&scene->tree.node, 2, 2, NULL, 0, 0));
+	assert(check_node_at(&scene->tree.node, 4, 4, rect, 0, 0));
+	assert(check_node_at(&scene->tree.node, 14, 14, rect, 5, 5));
+	assert(check_node_at(&scene->tree.node, 23, 23, rect, 9.5, 9.5));
+	assert(check_node_at(&scene->tree.node, 24, 24, NULL, 0, 0));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
 int main(void) {
 #ifdef NDEBUG
 	fprintf(stderr, "NDEBUG must be disabled for tests\n");
@@ -531,6 +904,17 @@ int main(void) {
 	test_nodes_in_box_subtree();
 	test_nodes_in_box_disabled();
 	test_nodes_in_box_early_exit();
+	test_transformed_scene_rect_quadrants();
+	test_transformed_scene_empty_dst_box();
+	test_transformed_scene_source_box_offset();
+	test_transformed_scene_add_child();
+	test_transformed_scene_resize_child();
+	test_transformed_scene_move_child();
+	test_transformed_scene_remove_child();
+	test_transformed_scene_nested_tree();
+	test_transformed_scene_nested_transform();
+	test_transformed_scene_fractional_scale();
+	test_transformed_scene_node_at();
 
 	return 0;
 }

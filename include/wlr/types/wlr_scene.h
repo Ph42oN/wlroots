@@ -56,6 +56,7 @@ enum wlr_scene_node_type {
 	WLR_SCENE_NODE_TREE,
 	WLR_SCENE_NODE_RECT,
 	WLR_SCENE_NODE_BUFFER,
+	WLR_SCENE_NODE_TRANSFORM,
 };
 
 /** A node is an object in the scene. */
@@ -81,7 +82,8 @@ struct wlr_scene_node {
 		struct {
 			bool valid;
 			bool enabled;
-			struct { int x, y; } coords;
+			struct { double x, y; } coords;
+			struct { double h, v; } scale;
 		} layout;
 	} WLR_PRIVATE;
 };
@@ -101,6 +103,20 @@ struct wlr_scene_tree {
 	struct {
 		struct wlr_box bounding_box;
 		bool bounding_box_valid;
+	} WLR_PRIVATE;
+};
+
+/** A scene graph node that transforms its children */
+struct wlr_scene_transform {
+	union {
+		struct wlr_scene_node node;
+		struct wlr_scene_tree tree;
+	};
+
+	struct wlr_box dst_box;
+
+	struct {
+		struct wlr_box damaged_src_box;
 	} WLR_PRIVATE;
 };
 
@@ -397,6 +413,11 @@ void wlr_scene_set_color_manager_v1(struct wlr_scene *scene, struct wlr_color_ma
 struct wlr_scene_tree *wlr_scene_tree_create(struct wlr_scene_tree *parent);
 
 /**
+ * Add a transform node that transforms its subtree according to its parameters.
+ */
+struct wlr_scene_transform *wlr_scene_transform_create(struct wlr_scene_tree *parent);
+
+/**
  * Add a node displaying a single surface to the scene-graph.
  *
  * The child sub-surfaces are ignored. See wlr_scene_subsurface_tree_create()
@@ -437,6 +458,13 @@ struct wlr_scene_buffer *wlr_scene_buffer_from_node(struct wlr_scene_node *node)
  * is not legal to feed a node that does not represent a wlr_scene_tree.
  */
 struct wlr_scene_tree *wlr_scene_tree_from_node(struct wlr_scene_node *node);
+
+/**
+ * If this node represents a wlr_scene_transform, that transform will be
+ * returned. It is not legal to feed a node that does not represent a
+ * wlr_scene_transform.
+ */
+struct wlr_scene_transform *wlr_scene_transform_from_node(struct wlr_scene_node *node);
 
 /**
  * If this node represents a wlr_scene_rect, that rect will be returned. It
@@ -746,5 +774,11 @@ void wlr_scene_layer_surface_v1_configure(
  */
 struct wlr_scene_tree *wlr_scene_drag_icon_create(
 	struct wlr_scene_tree *parent, struct wlr_drag_icon *drag_icon);
+
+/**
+ * Set the dst_box of a transform node relative to its parent.
+ */
+void wlr_scene_transform_set_dst_box(struct wlr_scene_transform *transform,
+	const struct wlr_box *box);
 
 #endif
