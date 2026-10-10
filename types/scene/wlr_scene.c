@@ -330,10 +330,10 @@ bool scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
 	return false;
 }
 
-static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+static void scene_node_opaque_region(struct wlr_scene_node *node,
 		pixman_region32_t *opaque) {
-	int width, height;
-	scene_node_get_size(node, &width, &height);
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
 
 	if (node->type == WLR_SCENE_NODE_RECT) {
 		struct wlr_scene_rect *scene_rect = wlr_scene_rect_from_node(node);
@@ -353,14 +353,15 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
 
 		if (!scene_buffer->buffer_is_opaque) {
 			pixman_region32_copy(opaque, &scene_buffer->opaque_region);
-			pixman_region32_intersect_rect(opaque, opaque, 0, 0, width, height);
-			pixman_region32_translate(opaque, x, y);
+			pixman_region32_intersect_rect(opaque, opaque, 0, 0, extents.width,
+				extents.height);
+			pixman_region32_translate(opaque, extents.x, extents.y);
 			return;
 		}
 	}
 
 	pixman_region32_fini(opaque);
-	pixman_region32_init_rect(opaque, x, y, width, height);
+	pixman_region32_init_rect(opaque, extents.x, extents.y, extents.width, extents.height);
 }
 
 struct scene_update_data {
@@ -653,7 +654,7 @@ static bool scene_node_update_iterator(struct wlr_scene_node *node, void *_data)
 	if (data->calculate_visibility) {
 		pixman_region32_t opaque;
 		pixman_region32_init(&opaque);
-		scene_node_opaque_region(node, extents.x, extents.y, &opaque);
+		scene_node_opaque_region(node, &opaque);
 		pixman_region32_subtract(data->visible, data->visible, &opaque);
 		pixman_region32_fini(&opaque);
 	}
@@ -1538,7 +1539,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 
 	pixman_region32_t opaque;
 	pixman_region32_init(&opaque);
-	scene_node_opaque_region(node, x, y, &opaque);
+	scene_node_opaque_region(node, &opaque);
 	logical_to_buffer_coords(&opaque, data, false);
 	pixman_region32_subtract(&opaque, &render_region, &opaque);
 
@@ -2627,7 +2628,7 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
 			// rendering in that black rect region, consider the node's visibility.
 			pixman_region32_t opaque;
 			pixman_region32_init(&opaque);
-			scene_node_opaque_region(entry->node, entry->x, entry->y, &opaque);
+			scene_node_opaque_region(entry->node, &opaque);
 			pixman_region32_intersect(&opaque, &opaque, &entry->node->visible);
 
 			pixman_region32_translate(&opaque, -scene_output->x, -scene_output->y);
