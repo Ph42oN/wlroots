@@ -78,6 +78,11 @@ struct wlr_scene_node {
 
 	struct {
 		pixman_region32_t visible;
+		struct {
+			bool valid;
+			bool enabled;
+			struct { int x, y; } coords;
+		} layout;
 	} WLR_PRIVATE;
 };
 

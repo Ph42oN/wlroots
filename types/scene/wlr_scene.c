@@ -65,6 +65,20 @@ struct wlr_scene *scene_node_get_root(struct wlr_scene_node *node) {
 	return scene;
 }
 
+static void scene_node_invalidate_layout(struct wlr_scene_node *node) {
+	if (!node->enabled) {
+		return;
+	}
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &scene_tree->children, link) {
+			scene_node_invalidate_layout(child);
+		}
+	}
+	node->layout.valid = false;
+}
+
 static void scene_node_invalidate_bounding_box(struct wlr_scene_node *node) {
 	if (node->type == WLR_SCENE_NODE_TREE) {
 		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
@@ -1290,6 +1304,7 @@ void wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled) {
 
 	node->enabled = enabled;
 
+	scene_node_invalidate_layout(node);
 	scene_node_invalidate_bounding_box(node);
 	scene_node_update(node, &visible);
 }
@@ -1302,6 +1317,7 @@ void wlr_scene_node_set_position(struct wlr_scene_node *node, int x, int y) {
 	node->x = x;
 	node->y = y;
 
+	scene_node_invalidate_layout(node);
 	scene_node_invalidate_bounding_box(node);
 	scene_node_update(node, NULL);
 }
@@ -1373,6 +1389,7 @@ void wlr_scene_node_reparent(struct wlr_scene_node *node,
 		scene_node_visibility(node, &visible);
 	}
 
+	scene_node_invalidate_layout(node);
 	scene_node_invalidate_bounding_box(node);
 
 	wl_list_remove(&node->link);
@@ -1387,18 +1404,24 @@ bool wlr_scene_node_coords(struct wlr_scene_node *node,
 		int *lx_ptr, int *ly_ptr) {
 	assert(node);
 
+	if (node->layout.valid) {
+		*lx_ptr = node->layout.coords.x;
+		*ly_ptr = node->layout.coords.y;
+		return node->layout.enabled;
+	}
+
 	int lx = 0, ly = 0;
-	bool enabled = true;
-	while (true) {
+	bool enabled = node->enabled;
+	if (node->parent) {
+		enabled = wlr_scene_node_coords(&node->parent->node, &lx, &ly);
 		lx += node->x;
 		ly += node->y;
-		enabled = enabled && node->enabled;
-		if (node->parent == NULL) {
-			break;
-		}
-
-		node = &node->parent->node;
 	}
+
+	node->layout.coords.x = lx;
+	node->layout.coords.y = ly;
+	node->layout.enabled = enabled;
+	node->layout.valid = true;
 
 	*lx_ptr = lx;
 	*ly_ptr = ly;
