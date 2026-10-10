@@ -2765,29 +2765,28 @@ void wlr_scene_output_send_frame_done(struct wlr_scene_output *scene_output,
 }
 
 static void scene_output_for_each_scene_buffer(const struct wlr_box *output_box,
-		struct wlr_scene_node *node, int lx, int ly,
+		struct wlr_scene_node *node,
 		wlr_scene_buffer_iterator_func_t user_iterator, void *user_data) {
 	if (!node->enabled) {
 		return;
 	}
 
-	lx += node->x;
-	ly += node->y;
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
+
+	if (!wlr_box_intersects(output_box, &extents)) {
+		return;
+	}
 
 	if (node->type == WLR_SCENE_NODE_BUFFER) {
-		struct wlr_box node_box = { .x = lx, .y = ly };
-		scene_node_get_size(node, &node_box.width, &node_box.height);
-
-		if (wlr_box_intersects(output_box, &node_box)) {
-			struct wlr_scene_buffer *scene_buffer =
-				wlr_scene_buffer_from_node(node);
-			user_iterator(scene_buffer, lx, ly, user_data);
-		}
+		struct wlr_scene_buffer *scene_buffer =
+			wlr_scene_buffer_from_node(node);
+		user_iterator(scene_buffer, extents.x, extents.y, user_data);
 	} else if (node->type == WLR_SCENE_NODE_TREE) {
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &scene_tree->children, link) {
-			scene_output_for_each_scene_buffer(output_box, child, lx, ly,
+			scene_output_for_each_scene_buffer(output_box, child,
 				user_iterator, user_data);
 		}
 	}
@@ -2798,6 +2797,6 @@ void wlr_scene_output_for_each_buffer(struct wlr_scene_output *scene_output,
 	struct wlr_box box = { .x = scene_output->x, .y = scene_output->y };
 	wlr_output_effective_resolution(scene_output->output,
 		&box.width, &box.height);
-	scene_output_for_each_scene_buffer(&box, &scene_output->scene->tree.node, 0, 0,
+	scene_output_for_each_scene_buffer(&box, &scene_output->scene->tree.node,
 		iterator, user_data);
 }
