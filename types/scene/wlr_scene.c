@@ -324,7 +324,7 @@ bool scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
 		break;
 	case WLR_SCENE_NODE_RECT:
 	case WLR_SCENE_NODE_BUFFER:;
-		return iterator(node, extents.x, extents.y, user_data);
+		return iterator(node, user_data);
 	}
 
 	return false;
@@ -639,22 +639,21 @@ static void restack_xwayland_surface(struct wlr_scene_node *node,
 }
 #endif
 
-static bool scene_node_update_iterator(struct wlr_scene_node *node,
-		int lx, int ly, void *_data) {
+static bool scene_node_update_iterator(struct wlr_scene_node *node, void *_data) {
 	struct scene_update_data *data = _data;
 
-	struct wlr_box box = { .x = lx, .y = ly };
-	scene_node_get_size(node, &box.width, &box.height);
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
 
 	pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
 	pixman_region32_union(&node->visible, &node->visible, data->visible);
 	pixman_region32_intersect_rect(&node->visible, &node->visible,
-		lx, ly, box.width, box.height);
+		extents.x, extents.y, extents.width, extents.height);
 
 	if (data->calculate_visibility) {
 		pixman_region32_t opaque;
 		pixman_region32_init(&opaque);
-		scene_node_opaque_region(node, lx, ly, &opaque);
+		scene_node_opaque_region(node, extents.x, extents.y, &opaque);
 		pixman_region32_subtract(data->visible, data->visible, &opaque);
 		pixman_region32_fini(&opaque);
 	}
@@ -662,7 +661,7 @@ static bool scene_node_update_iterator(struct wlr_scene_node *node,
 	update_node_update_outputs(node, data->outputs, NULL, NULL);
 #if WLR_HAS_XWAYLAND
 	if (data->restack_xwayland_surfaces) {
-		restack_xwayland_surface(node, &box, data);
+		restack_xwayland_surface(node, &extents, data);
 	}
 #endif
 
@@ -1451,12 +1450,14 @@ struct node_at_data {
 	struct wlr_scene_node *node;
 };
 
-static bool scene_node_at_iterator(struct wlr_scene_node *node,
-		int lx, int ly, void *data) {
+static bool scene_node_at_iterator(struct wlr_scene_node *node, void *data) {
 	struct node_at_data *at_data = data;
 
-	double rx = at_data->lx - lx;
-	double ry = at_data->ly - ly;
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
+
+	double rx = at_data->lx - extents.x;
+	double ry = at_data->ly - extents.y;
 
 	if (node->type == WLR_SCENE_NODE_BUFFER) {
 		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
@@ -1990,7 +1991,7 @@ static bool scene_buffer_is_black_opaque(struct wlr_scene_buffer *scene_buffer) 
 }
 
 static bool construct_render_list_iterator(struct wlr_scene_node *node,
-		int lx, int ly, void *_data) {
+		void *_data) {
 	struct render_list_constructor_data *data = _data;
 
 	if (scene_node_invisible(node)) {
@@ -2038,10 +2039,13 @@ static bool construct_render_list_iterator(struct wlr_scene_node *node,
 		return false;
 	}
 
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
+
 	*entry = (struct render_list_entry){
 		.node = node,
-		.x = lx,
-		.y = ly,
+		.x = extents.x,
+		.y = extents.y,
 		.highlight_transparent_region = data->highlight_transparent_region,
 	};
 

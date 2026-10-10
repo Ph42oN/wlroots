@@ -207,7 +207,6 @@ static void test_scene_extents_toggle_nested(void) {
 
 struct visit {
 	struct wlr_scene_node *node;
-	int sx, sy;
 };
 
 struct visit_data {
@@ -217,14 +216,12 @@ struct visit_data {
 	struct wlr_scene_node *stop_at;
 };
 
-static bool collect_iterator(struct wlr_scene_node *node, int sx, int sy, void *data) {
+static bool collect_iterator(struct wlr_scene_node *node, void *data) {
 	struct visit_data *visit_data = data;
 
 	if (visit_data->len < MAX_VISITS) {
 		visit_data->visits[visit_data->len] = (struct visit){
 			.node = node,
-			.sx = sx,
-			.sy = sy,
 		};
 	}
 	visit_data->len++;
@@ -233,7 +230,7 @@ static bool collect_iterator(struct wlr_scene_node *node, int sx, int sy, void *
 }
 
 static bool check_visit(struct visit_data *visit_data, size_t index,
-		struct wlr_scene_node *node, int sx, int sy) {
+		struct wlr_scene_node *node) {
 	if (index >= visit_data->len || index >= MAX_VISITS) {
 		fprintf(stderr, "Expected at least %zu visits, but got %zu\n",
 			index + 1, visit_data->len);
@@ -241,10 +238,9 @@ static bool check_visit(struct visit_data *visit_data, size_t index,
 	}
 
 	struct visit *visit = &visit_data->visits[index];
-	if (visit->node != node || visit->sx != sx || visit->sy != sy) {
-		fprintf(stderr, "Expected visit %zu to be node %p at (%d, %d), "
-			"but got node %p at (%d, %d)\n", index, (void *)node, sx, sy,
-			(void *)visit->node, visit->sx, visit->sy);
+	if (visit->node != node) {
+		fprintf(stderr, "Expected visit %zu to be node %p, but got node %p\n",
+			index, (void *)node, (void *)visit->node);
 		return false;
 	}
 
@@ -264,7 +260,7 @@ static void test_nodes_in_box_intersection(void) {
 	assert(!scene_nodes_in_box(&scene->tree.node,
 		&(struct wlr_box){ 0, 0, 10, 10 }, collect_iterator, &visit_data));
 	assert(visit_data.len == 1);
-	assert(check_visit(&visit_data, 0, inside, 0, 0));
+	assert(check_visit(&visit_data, 0, inside));
 
 	// A box touching the right edge of a node doesn't intersect it
 	visit_data = (struct visit_data){0};
@@ -277,7 +273,7 @@ static void test_nodes_in_box_intersection(void) {
 	assert(!scene_nodes_in_box(&scene->tree.node,
 		&(struct wlr_box){ 9, 9, 1, 1 }, collect_iterator, &visit_data));
 	assert(visit_data.len == 1);
-	assert(check_visit(&visit_data, 0, inside, 0, 0));
+	assert(check_visit(&visit_data, 0, inside));
 
 	// An empty box never intersects anything
 	visit_data = (struct visit_data){0};
@@ -330,7 +326,8 @@ static void test_nodes_in_box_buffer(void) {
 	assert(!scene_nodes_in_box(&scene->tree.node,
 		&(struct wlr_box){ 0, 0, 100, 100 }, collect_iterator, &visit_data));
 	assert(visit_data.len == 1);
-	assert(check_visit(&visit_data, 0, &buffer->node, 5, 5));
+	assert(check_visit(&visit_data, 0, &buffer->node));
+	assert(check_extents(&buffer->node, 5, 5, 15, 15));
 
 	visit_data = (struct visit_data){0};
 	assert(!scene_nodes_in_box(&scene->tree.node,
@@ -353,9 +350,9 @@ static void test_nodes_in_box_order(void) {
 	assert(!scene_nodes_in_box(&scene->tree.node,
 		&(struct wlr_box){ 0, 0, 10, 10 }, collect_iterator, &visit_data));
 	assert(visit_data.len == 3);
-	assert(check_visit(&visit_data, 0, top, 0, 0));
-	assert(check_visit(&visit_data, 1, middle, 0, 0));
-	assert(check_visit(&visit_data, 2, bottom, 0, 0));
+	assert(check_visit(&visit_data, 0, top));
+	assert(check_visit(&visit_data, 1, middle));
+	assert(check_visit(&visit_data, 2, bottom));
 
 	// Restacking changes the order
 	wlr_scene_node_raise_to_top(bottom);
@@ -364,9 +361,9 @@ static void test_nodes_in_box_order(void) {
 	assert(!scene_nodes_in_box(&scene->tree.node,
 		&(struct wlr_box){ 0, 0, 10, 10 }, collect_iterator, &visit_data));
 	assert(visit_data.len == 3);
-	assert(check_visit(&visit_data, 0, bottom, 0, 0));
-	assert(check_visit(&visit_data, 1, top, 0, 0));
-	assert(check_visit(&visit_data, 2, middle, 0, 0));
+	assert(check_visit(&visit_data, 0, bottom));
+	assert(check_visit(&visit_data, 1, top));
+	assert(check_visit(&visit_data, 2, middle));
 
 	wlr_scene_node_destroy(&scene->tree.node);
 }
@@ -389,7 +386,8 @@ static void test_nodes_in_box_nested(void) {
 	assert(!scene_nodes_in_box(&scene->tree.node,
 		&(struct wlr_box){ 0, 0, 100, 100 }, collect_iterator, &visit_data));
 	assert(visit_data.len == 1);
-	assert(check_visit(&visit_data, 0, rect, 14, 25));
+	assert(check_visit(&visit_data, 0, rect));
+	assert(check_extents(rect, 14, 25, 19, 30));
 
 	// The box is in layout coordinates, not relative to the node
 	visit_data = (struct visit_data){0};
@@ -402,7 +400,7 @@ static void test_nodes_in_box_nested(void) {
 	assert(!scene_nodes_in_box(&inner->node,
 		&(struct wlr_box){ 0, 0, 100, 100 }, collect_iterator, &visit_data));
 	assert(visit_data.len == 1);
-	assert(check_visit(&visit_data, 0, rect, 14, 25));
+	assert(check_visit(&visit_data, 0, rect));
 
 	wlr_scene_node_destroy(&scene->tree.node);
 }
@@ -421,14 +419,14 @@ static void test_nodes_in_box_subtree(void) {
 	assert(!scene_nodes_in_box(&tree->node,
 		&(struct wlr_box){ 0, 0, 10, 10 }, collect_iterator, &visit_data));
 	assert(visit_data.len == 1);
-	assert(check_visit(&visit_data, 0, child, 0, 0));
+	assert(check_visit(&visit_data, 0, child));
 
 	// A leaf node can be used as the starting node too
 	visit_data = (struct visit_data){0};
 	assert(!scene_nodes_in_box(child,
 		&(struct wlr_box){ 0, 0, 10, 10 }, collect_iterator, &visit_data));
 	assert(visit_data.len == 1);
-	assert(check_visit(&visit_data, 0, child, 0, 0));
+	assert(check_visit(&visit_data, 0, child));
 
 	wlr_scene_node_destroy(&scene->tree.node);
 }
@@ -450,7 +448,7 @@ static void test_nodes_in_box_disabled(void) {
 	struct visit_data visit_data = {0};
 	assert(!scene_nodes_in_box(&scene->tree.node, &box, collect_iterator, &visit_data));
 	assert(visit_data.len == 1);
-	assert(check_visit(&visit_data, 0, child, 0, 0));
+	assert(check_visit(&visit_data, 0, child));
 
 	// Disabling the tree hides its children
 	wlr_scene_node_set_enabled(&tree->node, false);
@@ -473,7 +471,7 @@ static void test_nodes_in_box_disabled(void) {
 	visit_data = (struct visit_data){0};
 	assert(!scene_nodes_in_box(&scene->tree.node, &box, collect_iterator, &visit_data));
 	assert(visit_data.len == 1);
-	assert(check_visit(&visit_data, 0, child, 0, 0));
+	assert(check_visit(&visit_data, 0, child));
 
 	wlr_scene_node_destroy(&scene->tree.node);
 }
@@ -494,14 +492,14 @@ static void test_nodes_in_box_early_exit(void) {
 	struct visit_data visit_data = { .stop_at = top };
 	assert(scene_nodes_in_box(&scene->tree.node, &box, collect_iterator, &visit_data));
 	assert(visit_data.len == 1);
-	assert(check_visit(&visit_data, 0, top, 0, 0));
+	assert(check_visit(&visit_data, 0, top));
 
 	// Stopping in the middle unwinds through the parent trees
 	visit_data = (struct visit_data){ .stop_at = middle };
 	assert(scene_nodes_in_box(&scene->tree.node, &box, collect_iterator, &visit_data));
 	assert(visit_data.len == 2);
-	assert(check_visit(&visit_data, 0, top, 0, 0));
-	assert(check_visit(&visit_data, 1, middle, 0, 0));
+	assert(check_visit(&visit_data, 0, top));
+	assert(check_visit(&visit_data, 1, middle));
 
 	// Stopping at the last node still reports that the iteration was stopped
 	visit_data = (struct visit_data){ .stop_at = bottom };
