@@ -1274,13 +1274,6 @@ static struct wlr_texture *scene_buffer_get_texture(
 	return texture;
 }
 
-void scene_node_get_size(struct wlr_scene_node *node, int *width, int *height) {
-	struct wlr_box box;
-	scene_node_get_bounding_box(node, &box);
-	*width = box.width;
-	*height = box.height;
-}
-
 void wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled) {
 	if (node->enabled == enabled) {
 		return;
