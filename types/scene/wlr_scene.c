@@ -1499,7 +1499,6 @@ struct wlr_scene_node *wlr_scene_node_at(struct wlr_scene_node *node,
 struct render_list_entry {
 	struct wlr_scene_node *node;
 	bool highlight_transparent_region;
-	int x, y;
 };
 
 static float get_luminance_multiplier(const struct wlr_color_luminances *src_lum,
@@ -1521,14 +1520,11 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 		return;
 	}
 
-	int x = entry->x - data->logical.x;
-	int y = entry->y - data->logical.y;
+	struct wlr_box dst_box;
+	scene_node_get_extents(node, &dst_box);
+	dst_box.x -= data->logical.x;
+	dst_box.y -= data->logical.y;
 
-	struct wlr_box dst_box = {
-		.x = x,
-		.y = y,
-	};
-	scene_node_get_size(node, &dst_box.width, &dst_box.height);
 	transform_output_box(&dst_box, data);
 
 	pixman_region32_t opaque;
@@ -2034,13 +2030,8 @@ static bool construct_render_list_iterator(struct wlr_scene_node *node,
 		return false;
 	}
 
-	struct wlr_box extents;
-	scene_node_get_extents(node, &extents);
-
 	*entry = (struct render_list_entry){
 		.node = node,
-		.x = extents.x,
-		.y = extents.y,
 		.highlight_transparent_region = data->highlight_transparent_region,
 	};
 
@@ -2192,11 +2183,10 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 		pending.buffer_src_box = buffer->src_box;
 	}
 
-	// Translate the position from scene coordinates to output coordinates
-	pending.buffer_dst_box.x = entry->x - scene_output->x;
-	pending.buffer_dst_box.y = entry->y - scene_output->y;
+	scene_node_get_extents(node, &pending.buffer_dst_box);
+	pending.buffer_dst_box.x -= scene_output->x;
+	pending.buffer_dst_box.y -= scene_output->y;
 
-	scene_node_get_size(node, &pending.buffer_dst_box.width, &pending.buffer_dst_box.height);
 	transform_output_box(&pending.buffer_dst_box, data);
 
 	struct wlr_buffer *wlr_buffer = buffer->buffer;
