@@ -299,18 +299,16 @@ struct wlr_scene_tree *wlr_scene_tree_create(struct wlr_scene_tree *parent) {
 	return tree;
 }
 
-static bool _scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
-		scene_node_box_iterator_func_t iterator, void *user_data, int lx, int ly) {
+bool scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
+		scene_node_box_iterator_func_t iterator, void *user_data) {
 	if (!node->enabled) {
 		return false;
 	}
 
-	struct wlr_box bounding_box;
-	scene_node_get_bounding_box(node, &bounding_box);
-	bounding_box.x += lx;
-	bounding_box.y += ly;
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
 
-	if (!wlr_box_intersects(&bounding_box, box)) {
+	if (!wlr_box_intersects(&extents, box)) {
 		return false;
 	}
 
@@ -319,25 +317,17 @@ static bool _scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each_reverse(child, &scene_tree->children, link) {
-			if (_scene_nodes_in_box(child, box, iterator, user_data, lx + child->x, ly + child->y)) {
+			if (scene_nodes_in_box(child, box, iterator, user_data)) {
 				return true;
 			}
 		}
 		break;
 	case WLR_SCENE_NODE_RECT:
 	case WLR_SCENE_NODE_BUFFER:;
-		return iterator(node, lx, ly, user_data);
+		return iterator(node, extents.x, extents.y, user_data);
 	}
 
 	return false;
-}
-
-bool scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
-		scene_node_box_iterator_func_t iterator, void *user_data) {
-	int x, y;
-	wlr_scene_node_coords(node, &x, &y);
-
-	return _scene_nodes_in_box(node, box, iterator, user_data, x, y);
 }
 
 static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
