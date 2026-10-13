@@ -91,6 +91,13 @@ bool wlr_drm_syncobj_timeline_transfer(struct wlr_drm_syncobj_timeline *dst,
 bool wlr_drm_syncobj_timeline_check(struct wlr_drm_syncobj_timeline *timeline,
 	uint64_t point, uint32_t flags, bool *result);
 /**
+ * Block until a timeline point is signalled, waiting for submission if needed.
+ *
+ * Returns false on error.
+ */
+bool wlr_drm_syncobj_timeline_wait(struct wlr_drm_syncobj_timeline *timeline,
+	uint64_t point);
+/**
  * Signals a timeline point.
  */
 bool wlr_drm_syncobj_timeline_signal(struct wlr_drm_syncobj_timeline *timeline, uint64_t point);
