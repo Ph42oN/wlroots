@@ -3019,3 +3019,13 @@ void wlr_scene_transform_set_dst_box(struct wlr_scene_transform *transform,
 		&transform->damaged_src_box);
 	scene_node_update(&transform->node, NULL);
 }
+
+void wlr_scene_node_get_source_box(struct wlr_scene_node *node, struct wlr_box *box) {
+	// We are interested in the pre-transform bounding box
+	if (node->type == WLR_SCENE_NODE_TRANSFORM) {
+		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
+		scene_tree_get_bounding_box_unscaled(scene_tree, box);
+	} else {
+		scene_node_get_bounding_box_unscaled(node, box);
+	}
+}

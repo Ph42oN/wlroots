@@ -781,4 +781,9 @@ struct wlr_scene_tree *wlr_scene_drag_icon_create(
 void wlr_scene_transform_set_dst_box(struct wlr_scene_transform *transform,
 	const struct wlr_box *box);
 
+/**
+ * Get the pre-transform source box of a node relative to the node's parent.
+ */
+void wlr_scene_node_get_source_box(struct wlr_scene_node *node, struct wlr_box *box);
+
 #endif

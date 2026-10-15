@@ -27,6 +27,19 @@ static bool check_extents(struct wlr_scene_node *node,
 	return true;
 }
 
+static bool check_box(const struct wlr_box *box,
+		int x, int y, int width, int height) {
+	if (box->x != x || box->y != y ||
+			box->width != width || box->height != height) {
+		fprintf(stderr, "Expected box (%d, %d) %dx%d, but got (%d, %d) %dx%d\n",
+			x, y, width, height,
+			box->x, box->y, box->width, box->height);
+		return false;
+	}
+
+	return true;
+}
+
 static bool check_node_at(struct wlr_scene_node *root, double lx, double ly,
 		struct wlr_scene_node *expected, double nx, double ny) {
 	double node_x, node_y;
@@ -621,6 +634,33 @@ static void test_transformed_scene_empty_dst_box(void) {
 	wlr_scene_node_destroy(&scene->tree.node);
 }
 
+// The source box of a transform is the bounding box of its children
+static void test_transformed_scene_source_box(void) {
+	struct wlr_scene *scene = wlr_scene_create();
+	assert(scene);
+
+	struct wlr_scene_transform *transform = wlr_scene_transform_create(&scene->tree);
+	assert(transform);
+
+	wlr_scene_transform_set_dst_box(transform, &(struct wlr_box){
+		.width = 32,
+		.height = 32,
+	});
+
+	struct wlr_scene_node *rect = create_scene_rect(&transform->tree, 8, 6);
+	wlr_scene_node_set_position(rect, 4, 2);
+
+	struct wlr_box box;
+	wlr_scene_node_get_source_box(&transform->node, &box);
+	assert(check_box(&box, 4, 2, 8, 6));
+
+	wlr_scene_rect_set_size(wlr_scene_rect_from_node(rect), 16, 12);
+	wlr_scene_node_get_source_box(&transform->node, &box);
+	assert(check_box(&box, 4, 2, 16, 12));
+
+	wlr_scene_node_destroy(&scene->tree.node);
+}
+
 static void test_transformed_scene_source_box_offset(void) {
 	struct wlr_scene *scene = wlr_scene_create();
 	assert(scene);
@@ -906,6 +946,7 @@ int main(void) {
 	test_nodes_in_box_early_exit();
 	test_transformed_scene_rect_quadrants();
 	test_transformed_scene_empty_dst_box();
+	test_transformed_scene_source_box();
 	test_transformed_scene_source_box_offset();
 	test_transformed_scene_add_child();
 	test_transformed_scene_resize_child();
