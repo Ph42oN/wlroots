@@ -105,6 +105,17 @@ void wlr_scene_layer_surface_v1_configure(
 		box.y = bounds.y + bounds.height/2 - box.height/2;
 	}
 
+	// The margins and the desired size are client controlled, so the
+	// resulting box may not fit in the bounds. wlr_layer_surface_v1_configure
+	// takes unsigned sizes, so clamp to keep a negative size from wrapping
+	// around into a huge one.
+	if (box.width < 0) {
+		box.width = 0;
+	}
+	if (box.height < 0) {
+		box.height = 0;
+	}
+
 	wlr_scene_node_set_position(&scene_layer_surface->tree->node, box.x, box.y);
 
 	bool configured = layer_surface->configured ||
