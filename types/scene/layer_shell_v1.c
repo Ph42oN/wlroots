@@ -7,7 +7,7 @@ static void scene_layer_surface_handle_tree_destroy(
 		struct wl_listener *listener, void *data) {
 	struct wlr_scene_layer_surface_v1 *scene_layer_surface =
 		wl_container_of(listener, scene_layer_surface, tree_destroy);
-	// tree and surface_node will be cleaned up by scene_node_finish
+	// tree and surface_tree will be cleaned up by wlr_scene_node_destroy
 	wl_list_remove(&scene_layer_surface->tree_destroy.link);
 	wl_list_remove(&scene_layer_surface->layer_surface_destroy.link);
 	free(scene_layer_surface);
