@@ -257,6 +257,9 @@ static void surface_reconfigure(struct wlr_scene_surface *scene_surface) {
 	}
 
 	if (width <= 0 || height <= 0 || state->width <= 0 || state->height <= 0) {
+		// Drop the buffer like the code below does, including unmarking the
+		// client buffer, otherwise its n_ignore_locks counter would leak.
+		scene_buffer_unmark_client_buffer(scene_buffer);
 		wlr_scene_buffer_set_buffer(scene_buffer, NULL);
 		return;
 	}
