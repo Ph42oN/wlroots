@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <drm_fourcc.h>
+#include <gbm.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
 #include <stdint.h>
@@ -235,6 +236,16 @@ static bool gles2_texture_read_pixels(struct wlr_texture *wlr_texture,
 
 	glGetError(); // Clear the error flag
 
+	uint32_t src_format = DRM_FORMAT_INVALID;
+	struct wlr_dmabuf_attributes dmabuf;
+	if (texture->buffer && wlr_buffer_get_dmabuf(texture->buffer->buffer, &dmabuf)) {
+		src_format = dmabuf.format;
+	}
+
+	void *data_ptr = NULL;
+	uint32_t data_format;
+	size_t data_stride;
+
 	unsigned char *p = wlr_texture_read_pixel_options_get_data(options);
 
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -244,9 +255,19 @@ static bool gles2_texture_read_pixels(struct wlr_texture *wlr_texture,
 		// one glReadPixels call
 
 		glReadPixels(src.x, src.y, src.width, src.height, fmt->gl_format, fmt->gl_type, p);
+	} else if (src_format == options->format &&
+		wlr_buffer_begin_data_ptr_access(texture->buffer->buffer,
+			WLR_BUFFER_DATA_PTR_ACCESS_READ, &data_ptr, &data_format,
+			&data_stride)) {
+		for (int32_t i = 0; i < src.height; ++i) {
+			uint8_t *data = data_ptr;
+			uint32_t y = src.y + i;
+			memcpy(p + i * options->stride, data + y * data_stride +
+				pixel_format_info_min_stride(drm_fmt, src.x), pack_stride);
+		}
+		wlr_buffer_end_data_ptr_access(texture->buffer->buffer);
 	} else {
-		// Unfortunately GLES2 doesn't support GL_PACK_ROW_LENGTH, so we have to read
-		// the lines out row by row
+		// GL_NV_pack_subimage not implemented
 		for (int32_t i = 0; i < src.height; ++i) {
 			uint32_t y = src.y + i;
 			glReadPixels(src.x, y, src.width, 1, fmt->gl_format,
