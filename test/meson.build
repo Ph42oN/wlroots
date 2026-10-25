@@ -26,6 +26,15 @@ if features.get('vulkan-renderer')
 endif
 
 test(
+	'render-precision',
+	executable(
+		'test-render-precision',
+		'test_render_precision.c',
+		dependencies: wlroots,
+	),
+)
+
+test(
 	'scene',
 	executable(
 		'test-scene',
