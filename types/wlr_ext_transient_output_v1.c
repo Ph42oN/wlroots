@@ -1,5 +1,7 @@
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <wlr/backend/headless.h>
 #include <wlr/types/wlr_ext_transient_output_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/log.h>
@@ -334,4 +336,124 @@ void wlr_ext_transient_output_v1_ack_commit(struct wlr_ext_transient_output_v1 *
 
 void wlr_ext_transient_output_v1_nack_commit(struct wlr_ext_transient_output_v1 *output) {
 	ext_transient_output_v1_send_nack_commit(output->resource);
+}
+
+struct transient_output_headless {
+	struct wlr_backend *backend;
+	struct wlr_ext_transient_output_v1 *output;
+
+	struct wl_listener commit;
+	struct wl_listener destroy;
+};
+
+static void transient_output_headless_handle_destroy(struct wl_listener *listener,
+		void *data) {
+	struct transient_output_headless *headless = wl_container_of(listener, headless, destroy);
+	wl_list_remove(&headless->destroy.link);
+	wl_list_remove(&headless->commit.link);
+	free(headless);
+}
+
+static int transient_output_headless_format_description(
+		const struct wlr_ext_transient_output_v1_state *state,
+		char *buf, size_t size) {
+	return snprintf(buf, size, "Virtual output%s%s%s%s",
+		state->app_id ? " for " : "",
+		state->app_id ? state->app_id : "",
+		state->description ? ": " : "",
+		state->description ? state->description : "");
+}
+
+static void transient_output_headless_update_description(
+		struct transient_output_headless *headless,
+		struct wlr_output *wlr_output) {
+	const struct wlr_ext_transient_output_v1_state *state = &headless->output->current;
+
+	int n = transient_output_headless_format_description(state, NULL, 0);
+	assert(n > 0);
+	char *desc = malloc(n);
+	if (desc == NULL) {
+		wl_resource_post_no_memory(headless->output->resource);
+		return;
+	}
+	transient_output_headless_format_description(state, desc, n);
+
+	wlr_output_set_description(wlr_output, desc);
+	free(desc);
+}
+
+static bool transient_output_headless_apply(
+		struct transient_output_headless *headless,
+		struct wlr_output *wlr_output) {
+	const struct wlr_ext_transient_output_v1_state *transient_output_state = &headless->output->current;
+
+	struct wlr_output_state output_state;
+	wlr_output_state_init(&output_state);
+	wlr_ext_transient_output_v1_state_apply(transient_output_state, &output_state);
+	bool ok = wlr_output_commit_state(wlr_output, &output_state);
+	wlr_output_state_finish(&output_state);
+	if (!ok) {
+		wlr_log(WLR_DEBUG, "Failed to apply transient output commit");
+		return false;
+	}
+
+	if (transient_output_state->fields & (WLR_EXT_TRANSIENT_OUTPUT_V1_STATE_APP_ID |
+			WLR_EXT_TRANSIENT_OUTPUT_V1_STATE_DESCRIPTION)) {
+		transient_output_headless_update_description(headless, wlr_output);
+	}
+
+	return true;
+}
+
+static void transient_output_headless_handle_commit(struct wl_listener *listener,
+		void *data) {
+	struct transient_output_headless *headless = wl_container_of(listener, headless, commit);
+
+	struct wlr_output *wlr_output = headless->output->output;
+	if (wlr_output == NULL) {
+		int32_t width = headless->output->current.buffer_size.width;
+		int32_t height = headless->output->current.buffer_size.height;
+		if (width == 0 && height == 0) {
+			width = 1280;
+			height = 720;
+		}
+
+		wlr_output = wlr_headless_add_output(headless->backend, width, height);
+		if (!wlr_output) {
+			wl_resource_post_no_memory(headless->output->resource);
+			return;
+		}
+	}
+
+	if (!transient_output_headless_apply(headless, wlr_output)) {
+		wlr_ext_transient_output_v1_nack_commit(headless->output);
+		return;
+	}
+
+	if (headless->output->output == NULL) {
+		wlr_ext_transient_output_v1_accept(headless->output, wlr_output);
+	}
+
+	wlr_ext_transient_output_v1_ack_commit(headless->output);
+}
+
+bool wlr_ext_transient_output_v1_setup_headless(struct wlr_ext_transient_output_v1 *output,
+		struct wlr_backend *backend) {
+	assert(wlr_backend_is_headless(backend));
+
+	struct transient_output_headless *headless = calloc(1, sizeof(*headless));
+	if (!headless) {
+		return false;
+	}
+
+	headless->output = output;
+	headless->backend = backend;
+
+	headless->destroy.notify = transient_output_headless_handle_destroy;
+	wl_signal_add(&output->events.destroy, &headless->destroy);
+
+	headless->commit.notify = transient_output_headless_handle_commit;
+	wl_signal_add(&output->events.commit, &headless->commit);
+
+	return true;
 }

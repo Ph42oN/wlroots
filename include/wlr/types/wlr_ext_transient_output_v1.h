@@ -11,6 +11,7 @@
 
 #include <wayland-server-core.h>
 
+struct wlr_backend;
 struct wlr_output;
 
 enum wlr_ext_transient_output_v1_state_field {
@@ -124,5 +125,16 @@ void wlr_ext_transient_output_v1_ack_commit(struct wlr_ext_transient_output_v1 *
  * The transient output must be left untouched.
  */
 void wlr_ext_transient_output_v1_nack_commit(struct wlr_ext_transient_output_v1 *output);
+
+/**
+ * Set up a transient output with a headless backend.
+ *
+ * This function can be called in a new_output event handler. The helper will
+ * take care of listening to commits and creating the new output.
+ *
+ * The compositor must advertise new outputs as Wayland globals.
+ */
+bool wlr_ext_transient_output_v1_setup_headless(struct wlr_ext_transient_output_v1 *output,
+	struct wlr_backend *backend);
 
 #endif
