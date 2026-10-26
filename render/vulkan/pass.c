@@ -117,37 +117,19 @@ static bool render_pass_wait_render_buffer(struct wlr_vk_render_pass *pass,
 
 static bool unwrap_output_color_transform(struct wlr_color_transform *transform,
 		float matrix[static 9], enum wlr_color_transfer_function *tf) {
+	wlr_matrix_identity(matrix);
 	if (transform == NULL) {
-		wlr_matrix_identity(matrix);
 		*tf = WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
 		return true;
 	}
 	struct wlr_color_transform_inverse_eotf *eotf;
-	struct wlr_color_transform_matrix *as_matrix;
-	struct wlr_color_transform_pipeline *pipeline;
 	switch (transform->type) {
 	case WLR_COLOR_TRANSFORM_INVERSE_EOTF:
 		eotf = wlr_color_transform_inverse_eotf_from_base(transform);
-		wlr_matrix_identity(matrix);
 		*tf = eotf->tf;
 		return true;
 	case WLR_COLOR_TRANSFORM_MATRIX:
-		as_matrix = wlr_color_transform_matrix_from_base(transform);
-		memcpy(matrix, as_matrix->matrix, sizeof(float[9]));
-		*tf = WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
-		return true;
 	case WLR_COLOR_TRANSFORM_PIPELINE:
-		pipeline = wlr_color_transform_pipeline_from_base(transform);
-		if (pipeline->len != 2
-				|| pipeline->transforms[0]->type != WLR_COLOR_TRANSFORM_MATRIX
-				|| pipeline->transforms[1]->type != WLR_COLOR_TRANSFORM_INVERSE_EOTF) {
-			return false;
-		}
-		as_matrix = wlr_color_transform_matrix_from_base(pipeline->transforms[0]);
-		eotf = wlr_color_transform_inverse_eotf_from_base(pipeline->transforms[1]);
-		memcpy(matrix, as_matrix->matrix, sizeof(float[9]));
-		*tf = eotf->tf;
-		return true;
 	case WLR_COLOR_TRANSFORM_LCMS2:
 	case WLR_COLOR_TRANSFORM_LUT_3X1D:
 	case WLR_COLOR_TRANSFORM_EOTF:
@@ -238,7 +220,6 @@ static bool render_pass_submit(struct wlr_render_pass *wlr_pass) {
 		};
 		pack_proj_matrix(final_matrix, vert_pcr_data.proj_packed);
 
-		float matrix[9];
 		enum wlr_color_transfer_function tf = WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
 		bool need_lut = false;
 		size_t dim = 1;
@@ -248,7 +229,6 @@ static bool render_pass_submit(struct wlr_render_pass *wlr_pass) {
 			assert(transform);
 			need_lut = transform->lut_3d.dim > 0;
 			dim = need_lut ? transform->lut_3d.dim : 1;
-			memcpy(matrix, transform->color_matrix, sizeof(matrix));
 			tf = transform->eotf;
 		}
 		if (need_lut) {
@@ -256,16 +236,11 @@ static bool render_pass_submit(struct wlr_render_pass *wlr_pass) {
 				goto error;
 			}
 		}
-		if (pass->color_transform == NULL || need_lut) {
-			wlr_matrix_identity(matrix);
-		}
 
 		struct wlr_vk_frag_output_pcr_data frag_pcr_data = {
 			.lut_3d_offset = 0.5f / dim,
 			.lut_3d_scale = (float)(dim - 1) / dim,
 		};
-
-		encode_color_matrix(matrix, frag_pcr_data.matrix);
 
 		VkPipeline pipeline = VK_NULL_HANDLE;
 		if (need_lut) {
