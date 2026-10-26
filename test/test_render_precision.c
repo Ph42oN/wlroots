@@ -1,5 +1,7 @@
 #include <assert.h>
 #include <drm_fourcc.h>
+#include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wlr/backend/headless.h>
@@ -72,18 +74,62 @@ static void print_10bit_pixel(uint32_t pixel) {
 	fprintf(stderr, "A:%d R:%d G:%d B:%d\n", a, r, g, b);
 }
 
-/**
- * Measure distortion at 10 bit in color-managed mode
- */
-static void test_10bit_roundtrip(struct test_ctx *ctx) {
-	/* prepare buffers */
+static uint32_t *texture_to_10bit(struct test_ctx *ctx, struct wlr_texture *texture,
+	struct wlr_color_transform *in_transform, struct wlr_color_transform *out_transform)
+{
 	const struct wlr_drm_format_set *formats =
 		wlr_renderer_get_texture_formats(ctx->renderer,
 			ctx->allocator->buffer_caps);
 	struct wlr_buffer *buffer = wlr_allocator_create_buffer(ctx->allocator,
-		1024, 1, wlr_drm_format_set_get(formats, DRM_FORMAT_ARGB2101010));
+		texture->width, texture->height,
+		wlr_drm_format_set_get(formats, DRM_FORMAT_ARGB2101010));
 	assert(buffer);
 
+	struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(
+			ctx->renderer, buffer, &(struct wlr_buffer_pass_options){
+		.color_transform = out_transform,
+	});
+	assert(pass);
+
+	struct wlr_box box = (struct wlr_box){
+		.x = 0, .y = 0,
+		.width = texture->width,
+		.height = texture->height,
+	};
+	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
+		.box = box,
+		.color = { .r = 0, .g = 0, .b = 0, .a = 0 },
+	});
+	wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
+		.texture = texture,
+		.color_transform = in_transform,
+		.dst_box = box,
+	});
+
+	bool ok = wlr_render_pass_submit(pass);
+	assert(ok);
+
+	struct wlr_texture *result =  wlr_texture_from_buffer(ctx->renderer, buffer);
+	assert(result);
+	uint32_t *result_data = calloc(1024, sizeof(result_data[0]));
+	assert(result_data);
+	ok = wlr_texture_read_pixels(result, &(struct wlr_texture_read_pixels_options){
+		.stride = 1024,
+		.data = result_data,
+		.format = DRM_FORMAT_ARGB2101010,
+	});
+	assert(ok);
+
+	wlr_texture_destroy(result);
+	wlr_buffer_drop(buffer);
+	return result_data;
+}
+
+/**
+ * Measure distortion at 10 bit in color-managed mode
+ */
+static void test_10bit_roundtrip(struct test_ctx *ctx) {
+	/* prepare test gradient */
 	uint32_t *reference_data = calloc(1024, sizeof(reference_data[0]));
 	assert(reference_data);
 	for (size_t i = 0; i < 1024; i++) {
@@ -101,8 +147,57 @@ static void test_10bit_roundtrip(struct test_ctx *ctx) {
 	/* Simulate HDR color transforms */
 	assert(ctx->renderer->features.input_color_transform
 		&& ctx->renderer->features.output_color_transform);
-	// PQ -> sRGB
-	float luminance_multiplier = 10000.0 / 203.0;
+
+	struct wlr_color_primaries primaries_bt2020;
+	wlr_color_primaries_from_named(&primaries_bt2020, WLR_COLOR_NAMED_PRIMARIES_BT2020);
+	float matrix[9];
+	wlr_color_primaries_transform_absolute_colorimetric(&primaries_bt2020,
+		&primaries_bt2020, matrix);
+	struct wlr_color_transform *transforms[] = {
+		wlr_color_transform_init_eotf_to_linear(
+			WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ),
+		wlr_color_transform_init_matrix(matrix),
+	};
+	const size_t transforms_len = sizeof(transforms) / sizeof(transforms[0]);
+	struct wlr_color_transform *in_transform =
+		wlr_color_transform_init_pipeline(transforms, transforms_len);
+	assert(in_transform);
+	wlr_color_transform_unref(transforms[0]);
+	wlr_color_transform_unref(transforms[1]);
+	struct wlr_color_transform *out_transform = wlr_color_transform_init_linear_to_inverse_eotf(
+		WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ);
+	assert(out_transform);
+
+	/* texture draw */
+	uint32_t *result_data = texture_to_10bit(ctx, texture, in_transform, out_transform);
+
+	/* compare to reference */
+	size_t i_max_diff = find_10bit_max_difference(reference_data, result_data, 1024);
+	int max_diff = difference_10bit(reference_data[i_max_diff], result_data[i_max_diff]);
+	// within rounding error
+	if (max_diff > 1) {
+		print_10bit_pixel(reference_data[i_max_diff]);
+		print_10bit_pixel(result_data[i_max_diff]);
+	}
+	assert(max_diff <= 1);
+
+	free(result_data);
+	wlr_color_transform_unref(in_transform);
+	wlr_color_transform_unref(out_transform);
+	wlr_texture_destroy(texture);
+	free(reference_data);
+}
+
+/**
+ * project sRGB on HDR, compare with f32 CPU path
+ */
+static void test_srgb_to_hdr(struct test_ctx *ctx) {
+	/* prepare color transforms */
+	assert(ctx->renderer->features.input_color_transform
+		&& ctx->renderer->features.output_color_transform);
+
+	// sRGB -> PQ
+	float luminance_multiplier = 203.0 / 10000.0;
 	struct wlr_color_primaries primaries_srgb;
 	wlr_color_primaries_from_named(&primaries_srgb, WLR_COLOR_NAMED_PRIMARIES_SRGB);
 	struct wlr_color_primaries primaries_bt2020;
@@ -110,75 +205,73 @@ static void test_10bit_roundtrip(struct test_ctx *ctx) {
 	float matrix[9];
 	wlr_color_primaries_transform_absolute_colorimetric(&primaries_srgb,
 		&primaries_bt2020, matrix);
-	for (int i = 0; i < 9; ++i) {
-		matrix[i] /= luminance_multiplier;
+	for (size_t i = 0; i < 9; i++) {
+		matrix[i] *= luminance_multiplier;
 	}
 	struct wlr_color_transform *transforms[] = {
+		wlr_color_transform_init_eotf_to_linear(
+			WLR_COLOR_TRANSFER_FUNCTION_GAMMA22),
 		wlr_color_transform_init_matrix(matrix),
-		wlr_color_transform_init_linear_to_inverse_eotf(
-			WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ)
 	};
 	const size_t transforms_len = sizeof(transforms) / sizeof(transforms[0]);
-	struct wlr_color_transform *color_transform =
+	struct wlr_color_transform *in_transform =
 		wlr_color_transform_init_pipeline(transforms, transforms_len);
-	assert(color_transform);
+	assert(in_transform);
 	wlr_color_transform_unref(transforms[0]);
 	wlr_color_transform_unref(transforms[1]);
+	struct wlr_color_transform *out_transform = wlr_color_transform_init_linear_to_inverse_eotf(
+		WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ);
+	assert(out_transform);
 
-	/* texture copy */
-	struct wlr_render_pass *pass = wlr_renderer_begin_buffer_pass(
-			ctx->renderer, buffer, &(struct wlr_buffer_pass_options){
-		.color_transform = color_transform,
-	});
-	assert(pass);
+	/* prepare test gradient */
+	uint32_t *in_data = calloc(256, sizeof(in_data[0]));
+	assert(in_data);
+	uint32_t *expected_data = calloc(256, sizeof(expected_data[0]));
+	assert(expected_data);
 
-	struct wlr_box box = (struct wlr_box){
-		.x = 0, .y = 0,
-		.width = 1024,
-		.height = 1,
-	};
-	wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){
-		.box = box,
-		.color = { .r = 0, .g = 0, .b = 0, .a = 0 },
-	});
-	wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options){
-		.texture = texture,
-		.transfer_function = WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ,
-		.primaries = &primaries_bt2020,
-		.luminance_multiplier = &luminance_multiplier,
-		.dst_box = box,
-	});
+	for (size_t i = 0; i < 256; i++) {
+		float color[3] = {
+			i / 255.0,
+			0.5,
+			0.0,
+		};
+		int r = (int)nearbyintf(color[0] * 255.0) & 0xFF;
+		int g = (int)nearbyintf(color[1] * 255.0) & 0xFF;
+		int b = (int)nearbyintf(color[2] * 255.0) & 0xFF;
 
-	bool ok = wlr_render_pass_submit(pass);
-	assert(ok);
+		in_data[i] = 255 << 24 | r << 16 | g << 8 | b;
+
+		wlr_color_transform_eval(in_transform, color, color);
+		wlr_color_transform_eval(out_transform, color, color);
+		r = (int)nearbyintf(color[0] * 1024.0) & 0x3FF;
+		g = (int)nearbyintf(color[1] * 1024.0) & 0x3FF;
+		b = (int)nearbyintf(color[2] * 1024.0) & 0x3FF;
+		expected_data[i] = 3 << 30 | r << 20 | g << 10 | b;
+	}
+
+	struct wlr_texture *texture = wlr_texture_from_pixels(ctx->renderer,
+		DRM_FORMAT_ARGB8888, 256, 256, 1, in_data);
+	assert(texture);
+
+	/* texture draw */
+	uint32_t *result_data = texture_to_10bit(ctx, texture, in_transform, out_transform);
 
 	/* compare to reference */
-	struct wlr_texture *result =  wlr_texture_from_buffer(ctx->renderer, buffer);
-	assert(result);
-	uint32_t *result_data = calloc(1024, sizeof(result_data[0]));
-	assert(result_data);
-	ok = wlr_texture_read_pixels(result, &(struct wlr_texture_read_pixels_options){
-		.stride = 1024,
-		.data = result_data,
-		.format = DRM_FORMAT_ARGB2101010,
-	});
-	assert(ok);
-
-	int i_max_diff = find_10bit_max_difference(reference_data, result_data, 1024);
-	int max_diff = difference_10bit(reference_data[i_max_diff],result_data[i_max_diff]);
-	if (max_diff > 0)
-	{
-		print_10bit_pixel(reference_data[i_max_diff]);
+	size_t i_max_diff = find_10bit_max_difference(expected_data, result_data, 256);
+	int max_diff = difference_10bit(expected_data[i_max_diff],result_data[i_max_diff]);
+	// error of 1 on each channel
+	if (max_diff > 3) {
+		print_10bit_pixel(expected_data[i_max_diff]);
 		print_10bit_pixel(result_data[i_max_diff]);
 	}
-	assert(max_diff == 0);
+	assert(max_diff <= 3);
 
 	free(result_data);
-	wlr_texture_destroy(result);
-	wlr_color_transform_unref(color_transform);
+	wlr_color_transform_unref(in_transform);
+	wlr_color_transform_unref(out_transform);
 	wlr_texture_destroy(texture);
-	free(reference_data);
-	wlr_buffer_drop(buffer);
+	free(in_data);
+	free(expected_data);
 }
 
 int main(int argc, char *argv[]) {
@@ -190,6 +283,7 @@ int main(int argc, char *argv[]) {
 	test_ctx_init(&ctx);
 
 	test_10bit_roundtrip(&ctx);
+	test_srgb_to_hdr(&ctx);
 
 	test_ctx_finish(&ctx);
 	return 0;
