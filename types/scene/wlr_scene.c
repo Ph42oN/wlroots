@@ -416,6 +416,8 @@ struct render_data {
 	pixman_region32_t damage;
 
 	struct wlr_color_transform *default_color_transform;
+	enum wlr_color_named_primaries blend_primaries;
+	struct wlr_color_luminances blend_luminances;
 };
 
 static void logical_to_buffer_coords(pixman_region32_t *region, const struct render_data *data,
@@ -1746,11 +1748,8 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 
 		struct wlr_color_transform *source_to_blend = NULL;
 		if (data->output->output->renderer->features.input_color_transform) {
-			struct wlr_color_luminances srgb_lum;
-			wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
-
 			source_to_blend = scene_texture_to_blend_space(scene_buffer, data->output,
-				WLR_COLOR_NAMED_PRIMARIES_SRGB, &srgb_lum);
+				data->blend_primaries, &data->blend_luminances);
 		}
 
 		wlr_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
@@ -2464,31 +2463,13 @@ static bool scene_output_combine_color_transforms(
 		struct wlr_scene_output *scene_output, struct wlr_color_transform *supplied,
 		const struct wlr_output_image_description *img_desc, bool render_gamma_lut) {
 	bool result = false;
-	struct wlr_color_transform *color_matrix = NULL;
 	struct wlr_color_transform *inv_eotf = NULL;
 	struct wlr_color_transform *user_gamma = NULL;
 
 	if (img_desc != NULL) {
 		assert(supplied == NULL);
-		struct wlr_color_primaries primaries_srgb;
-		wlr_color_primaries_from_named(&primaries_srgb, WLR_COLOR_NAMED_PRIMARIES_SRGB);
-		struct wlr_color_primaries primaries;
-		wlr_color_primaries_from_named(&primaries, img_desc->primaries);
-		float matrix[9];
-		wlr_color_primaries_transform_absolute_colorimetric(&primaries_srgb, &primaries, matrix);
-
-		struct wlr_color_luminances srgb_lum, dst_lum;
-		wlr_color_transfer_function_get_default_luminance(
-			WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
-		wlr_color_transfer_function_get_default_luminance(img_desc->transfer_function, &dst_lum);
-		float luminance_multiplier = get_luminance_multiplier(&srgb_lum, &dst_lum);
-		for (int i = 0; i < 9; ++i) {
-			matrix[i] *= luminance_multiplier;
-		}
-
-		color_matrix = wlr_color_transform_init_matrix(matrix);
 		inv_eotf = wlr_color_transform_init_linear_to_inverse_eotf(img_desc->transfer_function);
-		if (color_matrix == NULL || inv_eotf == NULL) {
+		if (inv_eotf == NULL) {
 			goto cleanup_transforms;
 		}
 	} else if (supplied != NULL) {
@@ -2508,7 +2489,6 @@ static bool scene_output_combine_color_transforms(
 
 	struct wlr_color_transform *combined;
 	struct wlr_color_transform *transforms[] = {
-		color_matrix,
 		inv_eotf,
 		user_gamma,
 	};
@@ -2527,7 +2507,6 @@ static bool scene_output_combine_color_transforms(
 	result = true;
 
 cleanup_transforms:
-	wlr_color_transform_unref(color_matrix);
 	wlr_color_transform_unref(inv_eotf);
 	wlr_color_transform_unref(user_gamma);
 	return result;
@@ -2727,13 +2706,14 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
 	}
 
 	if (output->renderer->features.output_color_transform) {
+		const struct wlr_output_image_description *output_description =
+			output_pending_image_description(output, state);
+
 		if ((render_gamma_lut
 				&& scene_output->gamma_lut_color_transform != scene_output->prev_gamma_lut_color_transform)
 				|| scene_output->prev_supplied_color_transform != options->color_transform
 				|| (state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION)
 				|| scene_output->combined_color_transform == NULL) {
-			const struct wlr_output_image_description *output_description =
-				output_pending_image_description(output, state);
 			if (!scene_output_combine_color_transforms(scene_output, options->color_transform,
 					output_description, render_gamma_lut)) {
 				wlr_buffer_unlock(buffer);
@@ -2741,13 +2721,26 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
 			}
 		}
 
+		if (output_description != NULL) {
+			render_data.blend_primaries = output_description->primaries;
+			wlr_color_transfer_function_get_default_luminance(
+				output_description->transfer_function, &render_data.blend_luminances);
+		} else {
+			render_data.blend_primaries = WLR_COLOR_NAMED_PRIMARIES_SRGB;
+			wlr_color_transfer_function_get_default_luminance(
+				WLR_COLOR_TRANSFER_FUNCTION_GAMMA22, &render_data.blend_luminances);
+		}
+		struct wlr_color_luminances untagged_luminance;
+		wlr_color_transfer_function_get_default_luminance(
+			WLR_COLOR_TRANSFER_FUNCTION_GAMMA22, &untagged_luminance);
 		render_data.default_color_transform = scene_color_transform_cache_get(
 			scene_output->scene->color_transform_cache,
 			&(struct scene_color_transform_cache_key) {
 				.transfer_function = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22,
 				.source_primaries = WLR_COLOR_NAMED_PRIMARIES_SRGB,
-				.dest_primaries = WLR_COLOR_NAMED_PRIMARIES_SRGB,
-				.luminance_multiplier = 1.0,
+				.dest_primaries = render_data.blend_primaries,
+				.luminance_multiplier = get_luminance_multiplier(
+					&untagged_luminance, &render_data.blend_luminances),
 			});
 	}
 
