@@ -659,6 +659,11 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
 		options->color.b,
 		options->color.a,
 	};
+	if (pass->two_pass) {
+		for (size_t i = 0; i < 4; ++i) {
+			linear_color[i] *= 65000.0;
+		}
+	}
 
 	struct wlr_box box;
 	wlr_render_rect_options_get_box(options, pass->render_buffer->wlr_buffer, &box);
@@ -849,6 +854,12 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
 		need_lut = transform->lut_3d.dim > 0;
 		dim = need_lut ? transform->lut_3d.dim : 1;
 		memcpy(color_matrix, transform->color_matrix, sizeof(color_matrix));
+		if (pass->two_pass) {
+			// Get our money's worth on the float blend buffer
+			for (size_t i = 0; i < 9; ++i) {
+				color_matrix[i] = transform->color_matrix[i] * 65000.0;
+			}
+		}
 		tf = transform->eotf;
 	}
 	if (need_lut) {

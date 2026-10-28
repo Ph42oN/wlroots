@@ -59,6 +59,8 @@ vec3 linear_color_to_bt1886(vec3 color) {
 
 void main() {
 	vec4 in_color = subpassLoad(in_color).rgba;
+	// mirrors the increase from pass.c
+	in_color.rgb /= 65000.0;
 
 	// Convert from pre-multiplied alpha to straight alpha
 	float alpha = in_color.a;
