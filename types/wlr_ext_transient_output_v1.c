@@ -288,6 +288,54 @@ struct wlr_ext_transient_output_manager_v1 *wlr_ext_transient_output_manager_v1_
 	return manager;
 }
 
+struct manager_headless {
+	struct wlr_backend *backend;
+
+	struct wl_listener destroy;
+	struct wl_listener new_output;
+};
+
+static void manager_headless_handle_destroy(struct wl_listener *listener, void *data) {
+	struct manager_headless *headless = wl_container_of(listener, headless, destroy);
+	wl_list_remove(&headless->destroy.link);
+	wl_list_remove(&headless->new_output.link);
+	free(headless);
+}
+
+static void manager_headless_handle_new_output(struct wl_listener *listener, void *data) {
+	struct manager_headless *headless = wl_container_of(listener, headless, new_output);
+	struct wlr_ext_transient_output_v1 *output = data;
+	wlr_ext_transient_output_v1_setup_headless(output, headless->backend);
+}
+
+struct wlr_ext_transient_output_manager_v1 *
+wlr_ext_transient_output_manager_v1_create_with_headless_backend(
+		struct wl_display *display, uint32_t version, struct wlr_backend *backend) {
+	assert(wlr_backend_is_headless(backend));
+
+	struct manager_headless *headless = calloc(1, sizeof(*headless));
+	if (!headless) {
+		return NULL;
+	}
+
+	struct wlr_ext_transient_output_manager_v1 *manager =
+		wlr_ext_transient_output_manager_v1_create(display, version);
+	if (!manager) {
+		free(headless);
+		return NULL;
+	}
+
+	headless->backend = backend;
+
+	headless->destroy.notify = manager_headless_handle_destroy;
+	wl_signal_add(&manager->events.destroy, &headless->destroy);
+
+	headless->new_output.notify = manager_headless_handle_new_output;
+	wl_signal_add(&manager->events.new_output, &headless->new_output);
+
+	return manager;
+}
+
 static void transient_output_handle_output_destroy(struct wl_listener *listener,
 		void *data) {
 	struct wlr_ext_transient_output_v1 *output = wl_container_of(listener, output, output_destroy);

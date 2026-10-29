@@ -83,6 +83,17 @@ struct wlr_ext_transient_output_manager_v1 *wlr_ext_transient_output_manager_v1_
 	struct wl_display *display, uint32_t version);
 
 /**
+ * Create a new transient output manager which automatically accepts new output
+ * requests via a headless backend. The compositor doesn't need to listen to
+ * the new_output event.
+ *
+ * The compositor must advertise new outputs as Wayland globals.
+ */
+struct wlr_ext_transient_output_manager_v1 *
+wlr_ext_transient_output_manager_v1_create_with_headless_backend(
+	struct wl_display *display, uint32_t version, struct wlr_backend *backend);
+
+/**
  * Accept a request to create a transient output.
  *
  * The compositor must create an output before-hand, then pass it to this
