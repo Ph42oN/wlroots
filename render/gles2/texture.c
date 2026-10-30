@@ -171,6 +171,20 @@ static bool gles2_texture_bind(struct wlr_gles2_texture *texture) {
 	return true;
 }
 
+// Two pairs are always accepted: GL_RGBA/GL_UNSIGNED_BYTE and an
+// implementation-defined pair
+static bool is_gles2_read_format_supported(struct wlr_gles2_renderer *renderer,
+		GLint format, GLint type) {
+	if (format == GL_RGBA && type == GL_UNSIGNED_BYTE) {
+		return true;
+	}
+
+	GLint impl_format = -1, impl_type = -1;
+	glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_FORMAT, &impl_format);
+	glGetIntegerv(GL_IMPLEMENTATION_COLOR_READ_TYPE, &impl_type);
+	return format == impl_format && type == impl_type;
+}
+
 static bool gles2_texture_read_pixels(struct wlr_texture *wlr_texture,
 		const struct wlr_texture_read_pixels_options *options) {
 	struct wlr_gles2_texture *texture = gles2_get_texture(wlr_texture);
@@ -202,6 +216,11 @@ static bool gles2_texture_read_pixels(struct wlr_texture *wlr_texture,
 	bool ok = false;
 
 	if (!gles2_texture_bind(texture)) {
+		goto out;
+	}
+
+	if (!is_gles2_read_format_supported(texture->renderer,
+			fmt->gl_format, fmt->gl_type)) {
 		goto out;
 	}
 
