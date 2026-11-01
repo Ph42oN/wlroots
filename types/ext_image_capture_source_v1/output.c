@@ -38,6 +38,7 @@ struct wlr_ext_output_image_capture_source_v1 {
 	struct wlr_buffer *prev_cursor_buffer;
 	struct wl_listener prev_cursor_buffer_release;
 	struct wlr_box prev_cursor_box; // output buffer coordinates
+	struct ext_image_copy_capture_frame_v1_overlay_cache cursor_overlay_cache;
 
 	size_t num_started;
 };
@@ -75,6 +76,7 @@ static void output_source_stop(struct wlr_ext_image_capture_source_v1 *base) {
 		return;
 	}
 	wlr_output_lock_attach_render(source->output, false);
+	ext_image_copy_capture_frame_v1_clear_overlay_cache(&source->cursor_overlay_cache);
 }
 
 static void output_source_request_frame(struct wlr_ext_image_capture_source_v1 *base,
@@ -89,6 +91,7 @@ static void output_source_handle_prev_cursor_buffer_release(struct wl_listener *
 		void *data) {
 	struct wlr_ext_output_image_capture_source_v1 *source = wl_container_of(
 		listener, source, prev_cursor_buffer_release);
+	ext_image_copy_capture_frame_v1_clear_overlay_cache(&source->cursor_overlay_cache);
 	wl_list_remove(&source->prev_cursor_buffer_release.link);
 	wl_list_init(&source->prev_cursor_buffer_release.link);
 	source->prev_cursor_buffer = NULL;
@@ -143,7 +146,7 @@ static void output_source_copy_frame(struct wlr_ext_image_capture_source_v1 *bas
 
 	if (add_hw_cursor) {
 		ok = ext_image_copy_capture_frame_v1_copy_buffer_with_overlay(frame,
-			src_buffer, source->output->renderer, &overlay);
+			src_buffer, source->output->renderer, &overlay, &source->cursor_overlay_cache);
 	} else {
 		ok = wlr_ext_image_copy_capture_frame_v1_copy_buffer(frame,
 			src_buffer, source->output->renderer);
@@ -198,6 +201,7 @@ static void source_update_hardware_cursor(struct wlr_ext_output_image_capture_so
 	struct wlr_buffer *buffer = output->cursor_front_buffer;
 	bool buffer_changed = buffer != source->prev_cursor_buffer;
 	if (buffer_changed) {
+		ext_image_copy_capture_frame_v1_clear_overlay_cache(&source->cursor_overlay_cache);
 		source->prev_cursor_buffer = buffer;
 		wl_list_remove(&source->prev_cursor_buffer_release.link);
 		wl_list_init(&source->prev_cursor_buffer_release.link);
