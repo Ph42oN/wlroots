@@ -6,8 +6,11 @@
 #include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/render/wlr_renderer.h>
+#include <wlr/util/log.h>
 #include "ext-image-copy-capture-v1-protocol.h"
 #include "render/pixel_format.h"
+#include "render/pixman.h"
+#include "types/wlr_ext_image_copy_capture_v1.h"
 
 #define IMAGE_COPY_CAPTURE_MANAGER_V1_VERSION 1
 
@@ -107,7 +110,9 @@ void wlr_ext_image_copy_capture_frame_v1_ready(struct wlr_ext_image_copy_capture
 
 static bool copy_dmabuf(struct wlr_buffer *dst,
 		struct wlr_buffer *src, struct wlr_renderer *renderer,
-		const pixman_region32_t *clip) {
+		const pixman_region32_t *clip,
+		const struct ext_image_copy_capture_frame_v1_overlay *overlay) {
+	struct wlr_texture *overlay_texture = NULL;
 	struct wlr_texture *texture = wlr_texture_from_buffer(renderer, src);
 	if (texture == NULL) {
 		return false;
@@ -125,15 +130,82 @@ static bool copy_dmabuf(struct wlr_buffer *dst,
 		.blend_mode = WLR_RENDER_BLEND_MODE_NONE,
 	});
 
+	if (overlay != NULL) {
+		assert(overlay->buffer != NULL);
+		overlay_texture = wlr_texture_from_buffer(renderer, overlay->buffer);
+		if (overlay_texture != NULL) {
+			wlr_render_pass_add_texture(pass, &(struct wlr_render_texture_options) {
+				.texture = overlay_texture,
+				.clip = clip,
+				.src_box = {
+					.x = overlay->src_box.x,
+					.y = overlay->src_box.y,
+					.width = overlay->src_box.width,
+					.height = overlay->src_box.height,
+				},
+				.dst_box = {
+					.x = overlay->dst_x,
+					.y = overlay->dst_y,
+					.width = overlay->src_box.width,
+					.height = overlay->src_box.height,
+				},
+			});
+		} else {
+			wlr_log(WLR_ERROR, "Failed to add overlay to captured frame");
+		}
+	}
+
 	ok = wlr_render_pass_submit(pass);
 
 out:
 	wlr_texture_destroy(texture);
+	wlr_texture_destroy(overlay_texture);
 	return ok;
 }
 
-static bool copy_shm(void *data, uint32_t format, size_t stride,
-		struct wlr_buffer *src, struct wlr_renderer *renderer) {
+static pixman_image_t *create_pixman_image_from_buffer(struct wlr_buffer *src,
+		struct wlr_renderer *renderer) {
+	assert(src != NULL && src->n_locks > 0);
+	struct wlr_texture *buffer_texture = wlr_texture_from_buffer(renderer, src);
+	if (buffer_texture == NULL) {
+		return NULL;
+	}
+
+	pixman_image_t *img = NULL;
+
+	uint32_t drm_format = wlr_texture_preferred_read_format(buffer_texture);
+	if (!pixel_format_has_alpha(drm_format)) {
+		goto out;
+	}
+
+	pixman_format_code_t pixman_format = get_pixman_format_from_drm(drm_format);
+	if (pixman_format == 0) {
+		goto out;
+	}
+
+	img = pixman_image_create_bits(pixman_format,
+		src->width, src->height, NULL, 0);
+	if (img == NULL) {
+		goto out;
+	}
+
+	if (!wlr_texture_read_pixels(buffer_texture, &(struct wlr_texture_read_pixels_options){
+			.data = pixman_image_get_data(img),
+			.format = drm_format,
+			.stride = pixman_image_get_stride(img)})) {
+		pixman_image_unref(img);
+		img = NULL;
+		goto out;
+	}
+
+out:
+	wlr_texture_destroy(buffer_texture);
+	return img;
+}
+
+static bool copy_shm(struct wlr_buffer *dst, void *data, uint32_t format,
+		size_t stride, struct wlr_buffer *src, struct wlr_renderer *renderer,
+		const struct ext_image_copy_capture_frame_v1_overlay *overlay) {
 	// TODO: bypass renderer if source buffer supports data ptr access
 	struct wlr_texture *texture = wlr_texture_from_buffer(renderer, src);
 	if (!texture) {
@@ -147,13 +219,45 @@ static bool copy_shm(void *data, uint32_t format, size_t stride,
 		.stride = stride,
 	});
 
+	if (ok && overlay != NULL) {
+		assert(overlay->buffer != NULL);
+
+		bool overlay_drawn = false;
+		pixman_image_t *dst_img = NULL;
+
+		pixman_format_code_t pixman_format = get_pixman_format_from_drm(format);
+		if (pixman_format != 0) {
+			dst_img = pixman_image_create_bits_no_clear(pixman_format, dst->width,
+				dst->height, data, stride);
+		}
+
+		if (dst_img != NULL) {
+			pixman_image_t *overlay_img = create_pixman_image_from_buffer(overlay->buffer, renderer);
+			if (overlay_img != NULL) {
+				pixman_image_composite32(PIXMAN_OP_OVER, overlay_img, NULL, dst_img,
+					overlay->src_box.x, overlay->src_box.y, 0, 0,
+					overlay->dst_x, overlay->dst_y,
+					overlay->src_box.width, overlay->src_box.height);
+				overlay_drawn = true;
+				pixman_image_unref(overlay_img);
+			}
+
+			pixman_image_unref(dst_img);
+		}
+
+		if (!overlay_drawn) {
+			wlr_log(WLR_ERROR, "Failed to add overlay to captured frame");
+		}
+	}
+
 	wlr_texture_destroy(texture);
 
 	return ok;
 }
 
-bool wlr_ext_image_copy_capture_frame_v1_copy_buffer(struct wlr_ext_image_copy_capture_frame_v1 *frame,
-		struct wlr_buffer *src, struct wlr_renderer *renderer) {
+bool ext_image_copy_capture_frame_v1_copy_buffer_with_overlay(struct wlr_ext_image_copy_capture_frame_v1 *frame,
+		struct wlr_buffer *src, struct wlr_renderer *renderer,
+		const struct ext_image_copy_capture_frame_v1_overlay *overlay) {
 	struct wlr_buffer *dst = frame->buffer;
 
 	if (src->width != dst->width || src->height != dst->height) {
@@ -174,7 +278,7 @@ bool wlr_ext_image_copy_capture_frame_v1_copy_buffer(struct wlr_ext_image_copy_c
 			ok = false;
 			failure_reason = EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS;
 		} else {
-			ok = copy_dmabuf(dst, src, renderer, &frame->buffer_damage);
+			ok = copy_dmabuf(dst, src, renderer, &frame->buffer_damage, overlay);
 		}
 	} else if (wlr_buffer_begin_data_ptr_access(dst,
 			WLR_BUFFER_DATA_PTR_ACCESS_WRITE, &data, &format, &stride)) {
@@ -182,7 +286,7 @@ bool wlr_ext_image_copy_capture_frame_v1_copy_buffer(struct wlr_ext_image_copy_c
 			ok = false;
 			failure_reason = EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS;
 		} else {
-			ok = copy_shm(data, format, stride, src, renderer);
+			ok = copy_shm(dst, data, format, stride, src, renderer, overlay);
 		}
 		wlr_buffer_end_data_ptr_access(dst);
 	}
@@ -192,6 +296,11 @@ bool wlr_ext_image_copy_capture_frame_v1_copy_buffer(struct wlr_ext_image_copy_c
 	}
 
 	return true;
+}
+
+bool wlr_ext_image_copy_capture_frame_v1_copy_buffer(struct wlr_ext_image_copy_capture_frame_v1 *frame,
+		struct wlr_buffer *src, struct wlr_renderer *renderer) {
+	return ext_image_copy_capture_frame_v1_copy_buffer_with_overlay(frame, src, renderer, NULL);
 }
 
 void wlr_ext_image_copy_capture_frame_v1_fail(struct wlr_ext_image_copy_capture_frame_v1 *frame,
@@ -423,6 +532,10 @@ static void session_handle_source_frame(struct wl_listener *listener, void *data
 	struct wlr_ext_image_capture_source_v1_frame_event *event = data;
 
 	pixman_region32_union(&session->damage, &session->damage, event->damage);
+	if (session->options & EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS &&
+			event->cursor_damage != NULL) {
+		pixman_region32_union(&session->damage, &session->damage, event->cursor_damage);
+	}
 
 	struct wlr_ext_image_copy_capture_frame_v1 *frame = session->frame;
 	if (frame != NULL && frame->capturing &&
@@ -464,9 +577,10 @@ static void session_create(struct wl_resource *parent_resource, uint32_t new_id,
 	}
 
 	if (source->impl->start) {
-		source->impl->start(source, options & EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS);
+		source->impl->start(source);
 	}
 
+	session->options = options;
 	session->resource = session_resource;
 	session->source = source;
 	pixman_region32_init_rect(&session->damage, 0, 0, source->width,

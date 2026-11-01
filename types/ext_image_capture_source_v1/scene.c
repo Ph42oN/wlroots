@@ -59,7 +59,7 @@ static void source_render(struct scene_node_source *source) {
 	}
 }
 
-static void source_start(struct wlr_ext_image_capture_source_v1 *base, bool with_cursors) {
+static void source_start(struct wlr_ext_image_capture_source_v1 *base) {
 	struct scene_node_source *source = wl_container_of(base, source, base);
 
 	source->num_started++;

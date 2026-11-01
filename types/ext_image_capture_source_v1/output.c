@@ -8,6 +8,8 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/addon.h>
 #include "ext-image-capture-source-v1-protocol.h"
+#include "types/wlr_ext_image_copy_capture_v1.h"
+#include "types/wlr_output.h"
 
 #define OUTPUT_IMAGE_SOURCE_MANAGER_V1_VERSION 1
 
@@ -33,8 +35,11 @@ struct wlr_ext_output_image_capture_source_v1 {
 
 	struct output_cursor_source cursor;
 
+	struct wlr_buffer *prev_cursor_buffer;
+	struct wl_listener prev_cursor_buffer_release;
+	struct wlr_box prev_cursor_box; // output buffer coordinates
+
 	size_t num_started;
-	bool software_cursors_locked;
 };
 
 struct wlr_ext_output_image_capture_source_v1_frame_event {
@@ -53,18 +58,13 @@ output_manager_from_resource(struct wl_resource *resource) {
 	return wl_resource_get_user_data(resource);
 }
 
-static void output_source_start(struct wlr_ext_image_capture_source_v1 *base,
-		bool with_cursors) {
+static void output_source_start(struct wlr_ext_image_capture_source_v1 *base) {
 	struct wlr_ext_output_image_capture_source_v1 *source = wl_container_of(base, source, base);
 	source->num_started++;
 	if (source->num_started > 1) {
 		return;
 	}
 	wlr_output_lock_attach_render(source->output, true);
-	if (with_cursors) {
-		wlr_output_lock_software_cursors(source->output, true);
-	}
-	source->software_cursors_locked = with_cursors;
 }
 
 static void output_source_stop(struct wlr_ext_image_capture_source_v1 *base) {
@@ -75,9 +75,6 @@ static void output_source_stop(struct wlr_ext_image_capture_source_v1 *base) {
 		return;
 	}
 	wlr_output_lock_attach_render(source->output, false);
-	if (source->software_cursors_locked) {
-		wlr_output_lock_software_cursors(source->output, false);
-	}
 }
 
 static void output_source_request_frame(struct wlr_ext_image_capture_source_v1 *base,
@@ -88,6 +85,47 @@ static void output_source_request_frame(struct wlr_ext_image_capture_source_v1 *
 	}
 }
 
+static void output_source_handle_prev_cursor_buffer_release(struct wl_listener *listener,
+		void *data) {
+	struct wlr_ext_output_image_capture_source_v1 *source = wl_container_of(
+		listener, source, prev_cursor_buffer_release);
+	wl_list_remove(&source->prev_cursor_buffer_release.link);
+	wl_list_init(&source->prev_cursor_buffer_release.link);
+	source->prev_cursor_buffer = NULL;
+}
+
+static bool get_hardware_cursor_overlay(struct wlr_output *output,
+		struct ext_image_copy_capture_frame_v1_overlay *overlay) {
+	struct wlr_output_cursor *cursor = output->hardware_cursor;
+	struct wlr_buffer *buffer = output->cursor_front_buffer;
+	if (cursor == NULL || buffer == NULL) {
+		return false;
+	}
+
+	struct wlr_box src_box;
+	output_cursor_get_box_in_hardware_buffer(cursor, buffer, &src_box);
+	// Check if buffer size is stale, e.g. immediately after an output transform change.
+	if (wlr_box_empty(&src_box) || src_box.x < 0 || src_box.y < 0 ||
+			src_box.x + src_box.width > buffer->width ||
+			src_box.y + src_box.height > buffer->height) {
+		return false;
+	}
+
+	struct wlr_box dst_box;
+	output_cursor_get_box_in_output_buffer(cursor, &dst_box);
+	if (!wlr_box_intersects(&dst_box, &(struct wlr_box){0, 0, output->width, output->height})) {
+		return false;
+	}
+
+	*overlay = (struct ext_image_copy_capture_frame_v1_overlay){
+		.buffer = buffer,
+		.src_box = src_box,
+		.dst_x = dst_box.x,
+		.dst_y = dst_box.y,
+	};
+	return true;
+}
+
 static void output_source_copy_frame(struct wlr_ext_image_capture_source_v1 *base,
 		struct wlr_ext_image_copy_capture_frame_v1 *frame,
 		struct wlr_ext_image_capture_source_v1_frame_event *base_event) {
@@ -95,8 +133,23 @@ static void output_source_copy_frame(struct wlr_ext_image_capture_source_v1 *bas
 	struct wlr_ext_output_image_capture_source_v1_frame_event *event =
 		wl_container_of(base_event, event, base);
 
-	if (wlr_ext_image_copy_capture_frame_v1_copy_buffer(frame,
-			event->buffer, source->output->renderer)) {
+	bool ok = false;
+	struct wlr_buffer *src_buffer = event->buffer;
+
+	struct ext_image_copy_capture_frame_v1_overlay overlay;
+	bool add_hw_cursor =
+		frame->session->options & EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS &&
+		get_hardware_cursor_overlay(source->output, &overlay);
+
+	if (add_hw_cursor) {
+		ok = ext_image_copy_capture_frame_v1_copy_buffer_with_overlay(frame,
+			src_buffer, source->output->renderer, &overlay);
+	} else {
+		ok = wlr_ext_image_copy_capture_frame_v1_copy_buffer(frame,
+			src_buffer, source->output->renderer);
+	}
+
+	if (ok) {
 		wlr_ext_image_copy_capture_frame_v1_ready(frame,
 			source->output->transform, &event->when);
 	}
@@ -132,6 +185,36 @@ static void source_update_buffer_constraints(struct wlr_ext_output_image_capture
 		output->swapchain, output->renderer);
 }
 
+static void source_update_hardware_cursor(struct wlr_ext_output_image_capture_source_v1 *source,
+		const struct wlr_buffer *output_buffer, pixman_region32_t *damage) {
+	struct wlr_output *output = source->output;
+	struct wlr_box *prev = &source->prev_cursor_box;
+	struct wlr_box new = {0};
+
+	if (output->hardware_cursor != NULL) {
+		output_cursor_get_box_in_output_buffer(output->hardware_cursor, &new);
+	}
+
+	struct wlr_buffer *buffer = output->cursor_front_buffer;
+	bool buffer_changed = buffer != source->prev_cursor_buffer;
+	if (buffer_changed) {
+		source->prev_cursor_buffer = buffer;
+		wl_list_remove(&source->prev_cursor_buffer_release.link);
+		wl_list_init(&source->prev_cursor_buffer_release.link);
+		if (buffer != NULL) {
+			source->prev_cursor_buffer_release.notify = output_source_handle_prev_cursor_buffer_release;
+			wl_signal_add(&buffer->events.release, &source->prev_cursor_buffer_release);
+		}
+	}
+
+	if (!wlr_box_equal(prev, &new) || buffer_changed) {
+		pixman_region32_union_rect(damage, damage, prev->x, prev->y, prev->width, prev->height);
+		pixman_region32_union_rect(damage, damage, new.x, new.y, new.width, new.height);
+		pixman_region32_intersect_rect(damage, damage, 0, 0, output_buffer->width, output_buffer->height);
+		*prev = new;
+	}
+}
+
 static void source_handle_output_commit(struct wl_listener *listener,
 		void *data) {
 	struct wlr_ext_output_image_capture_source_v1 *source = wl_container_of(listener, source, output_commit);
@@ -155,9 +238,14 @@ static void source_handle_output_commit(struct wl_listener *listener,
 			damage = &full_damage;
 		}
 
+		pixman_region32_t hardware_cursor_damage;
+		pixman_region32_init(&hardware_cursor_damage);
+		source_update_hardware_cursor(source, buffer, &hardware_cursor_damage);
+
 		struct wlr_ext_output_image_capture_source_v1_frame_event frame_event = {
 			.base = {
 				.damage = damage,
+				.cursor_damage = &hardware_cursor_damage,
 			},
 			.buffer = buffer,
 			.when = event->when, // TODO: predict next presentation time instead
@@ -165,6 +253,7 @@ static void source_handle_output_commit(struct wl_listener *listener,
 		wl_signal_emit_mutable(&source->base.events.frame, &frame_event);
 
 		pixman_region32_fini(&full_damage);
+		pixman_region32_fini(&hardware_cursor_damage);
 	}
 }
 
@@ -177,6 +266,7 @@ static void output_addon_destroy(struct wlr_addon *addon) {
 	wlr_ext_image_capture_source_v1_finish(&source->base);
 	output_cursor_source_finish(&source->cursor);
 	wl_list_remove(&source->output_commit.link);
+	wl_list_remove(&source->prev_cursor_buffer_release.link);
 	wlr_addon_finish(&source->addon);
 	free(source);
 }
@@ -206,6 +296,8 @@ struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_w
 
 	source->output_commit.notify = source_handle_output_commit;
 	wl_signal_add(&output->events.commit, &source->output_commit);
+
+	wl_list_init(&source->prev_cursor_buffer_release.link);
 
 	source_update_buffer_constraints(source);
 

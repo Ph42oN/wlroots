@@ -52,6 +52,9 @@ struct wlr_ext_image_capture_source_v1 {
  */
 struct wlr_ext_image_capture_source_v1_frame_event {
 	const pixman_region32_t *damage;
+	// Same coordinate space as damage. Only used for paint_cursors sessions.
+	// NULL means no damage.
+	const pixman_region32_t *cursor_damage;
 };
 
 /**
@@ -160,6 +163,7 @@ bool wlr_ext_output_image_capture_source_manager_v1_request_accept(
  *
  * - Direct scanout is disabled while capturing.
  * - No color management support.
+ * - Software cursors will be captured even if paint_cursors is unset.
  */
 struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_with_raw_output(
 	struct wlr_output *output);
