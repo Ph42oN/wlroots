@@ -88,11 +88,18 @@ static void output_cursor_get_box(struct wlr_output_cursor *cursor,
 	box->height = cursor->height;
 }
 
+void output_cursor_get_box_in_output_buffer(struct wlr_output_cursor *cursor,
+		struct wlr_box *box) {
+	int width, height;
+	wlr_output_transformed_resolution(cursor->output, &width, &height);
+
+	output_cursor_get_box(cursor, box);
+	wlr_box_transform(box, box,
+		wlr_output_transform_invert(cursor->output->transform), width, height);
+}
+
 void wlr_output_add_software_cursors_to_render_pass(struct wlr_output *output,
 		struct wlr_render_pass *render_pass, const pixman_region32_t *damage) {
-	int width, height;
-	wlr_output_transformed_resolution(output, &width, &height);
-
 	struct wlr_output_cursor *cursor;
 	wl_list_for_each(cursor, &output->cursors, link) {
 		if (!cursor->enabled || !cursor->visible ||
@@ -106,9 +113,7 @@ void wlr_output_add_software_cursors_to_render_pass(struct wlr_output *output,
 		}
 
 		struct wlr_box box;
-		output_cursor_get_box(cursor, &box);
-		wlr_box_transform(&box, &box,
-			wlr_output_transform_invert(output->transform), width, height);
+		output_cursor_get_box_in_output_buffer(cursor, &box);
 
 		pixman_region32_t cursor_damage;
 		pixman_region32_init_rect(&cursor_damage,
@@ -207,6 +212,15 @@ static void output_cursor_to_hardware_buffer_coords(const struct wlr_output_curs
 		width, height);
 }
 
+void output_cursor_get_box_in_hardware_buffer(struct wlr_output_cursor *cursor,
+		const struct wlr_buffer *hardware_buffer, struct wlr_box *box) {
+	*box = (struct wlr_box){
+		.width = cursor->width,
+		.height = cursor->height,
+	};
+	output_cursor_to_hardware_buffer_coords(cursor, hardware_buffer, box);
+}
+
 static struct wlr_buffer *render_cursor_buffer(struct wlr_output_cursor *cursor) {
 	struct wlr_output *output = cursor->output;
 
@@ -276,11 +290,8 @@ static struct wlr_buffer *render_cursor_buffer(struct wlr_output_cursor *cursor)
 		return NULL;
 	}
 
-	struct wlr_box dst_box = {
-		.width = cursor->width,
-		.height = cursor->height,
-	};
-	output_cursor_to_hardware_buffer_coords(cursor, buffer, &dst_box);
+	struct wlr_box dst_box;
+	output_cursor_get_box_in_hardware_buffer(cursor, buffer, &dst_box);
 
 	struct wlr_buffer_pass_options options = {
 		.color_transform = cursor->color_transform,
