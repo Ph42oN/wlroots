@@ -43,6 +43,43 @@ static void reset_xdg_surface(struct wlr_xdg_surface *surface) {
 	}
 }
 
+// Configures sent before an unmap may still be in flight, and the client
+// cannot tell them apart from configures sent after it. Remember their
+// serials, so that acks for them can be ignored.
+//
+// The surface was mapped, so the client has acked a configure since the last
+// unmap, which cleared the previously discarded serials: this never holds
+// more serials than configure_list does.
+static void remember_unmapped_configure_serials(
+		struct wlr_xdg_surface *surface) {
+	struct wlr_xdg_surface_configure *configure;
+	wl_list_for_each(configure, &surface->configure_list, link) {
+		uint32_t *serial = wl_array_add(&surface->discarded_configure_serials,
+			sizeof(*serial));
+		if (serial == NULL) {
+			wl_client_post_no_memory(surface->client->client);
+			return;
+		}
+		*serial = configure->serial;
+	}
+}
+
+static bool take_discarded_configure_serial(struct wlr_xdg_surface *surface,
+		uint32_t serial) {
+	struct wl_array *serials = &surface->discarded_configure_serials;
+	uint32_t *discarded;
+	wl_array_for_each(discarded, serials) {
+		if (*discarded == serial) {
+			uint32_t *last = (uint32_t *)((char *)serials->data +
+				serials->size - sizeof(*last));
+			*discarded = *last;
+			serials->size -= sizeof(*last);
+			return true;
+		}
+	}
+	return false;
+}
+
 static void reset_xdg_surface_role_object(struct wlr_xdg_surface *surface) {
 	switch (surface->role) {
 	case WLR_XDG_SURFACE_ROLE_TOPLEVEL:
@@ -84,11 +121,20 @@ static void xdg_surface_handle_ack_configure(struct wl_client *client,
 		}
 	}
 	if (!found) {
+		if (take_discarded_configure_serial(surface, serial)) {
+			wlr_log(WLR_DEBUG, "Ignoring ack of configure %u discarded "
+				"by an unmap", serial);
+			return;
+		}
 		wl_resource_post_error(surface->client->resource,
 			XDG_WM_BASE_ERROR_INVALID_SURFACE_STATE,
 			"wrong configure serial: %u", serial);
 		return;
 	}
+	// Events are delivered in order, so the client has seen every
+	// discarded configure by the time it acks a newer one
+	wl_array_release(&surface->discarded_configure_serials);
+	wl_array_init(&surface->discarded_configure_serials);
 	// Then remove old configures from the list
 	wl_list_for_each_safe(configure, tmp, &surface->configure_list, link) {
 		if (configure->serial == serial) {
@@ -317,6 +363,7 @@ static void xdg_surface_role_commit(struct wlr_surface *wlr_surface) {
 	assert(surface != NULL);
 
 	if (surface->surface->unmap_commit) {
+		remember_unmapped_configure_serials(surface);
 		reset_xdg_surface_role_object(surface);
 		reset_xdg_surface(surface);
 
@@ -432,6 +479,7 @@ void create_xdg_surface(struct wlr_xdg_client *client, struct wlr_surface *wlr_s
 
 	wl_list_init(&surface->configure_list);
 	wl_list_init(&surface->popups);
+	wl_array_init(&surface->discarded_configure_serials);
 
 	wl_signal_init(&surface->events.destroy);
 	wl_signal_init(&surface->events.ping_timeout);
@@ -539,6 +587,7 @@ void destroy_xdg_surface(struct wlr_xdg_surface *surface) {
 	assert(wl_list_empty(&surface->events.ack_configure.listener_list));
 
 	wl_list_remove(&surface->link);
+	wl_array_release(&surface->discarded_configure_serials);
 	wlr_surface_synced_finish(&surface->synced);
 	wl_resource_set_user_data(surface->resource, NULL);
 	free(surface);

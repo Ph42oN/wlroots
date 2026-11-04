@@ -319,6 +319,9 @@ struct wlr_xdg_surface {
 		struct wlr_surface_synced synced;
 
 		struct wl_listener role_resource_destroy;
+
+		// Serials of configures discarded unacked by an unmap (uint32_t)
+		struct wl_array discarded_configure_serials;
 	} WLR_PRIVATE;
 };
 
