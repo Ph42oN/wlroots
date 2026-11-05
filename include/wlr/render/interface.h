@@ -50,6 +50,8 @@ void wlr_texture_init(struct wlr_texture *texture, struct wlr_renderer *rendener
 
 struct wlr_render_pass {
 	const struct wlr_render_pass_impl *impl;
+
+	void *data;
 };
 
 void wlr_render_pass_init(struct wlr_render_pass *pass,
