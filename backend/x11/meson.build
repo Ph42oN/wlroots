@@ -8,6 +8,7 @@ x11_required = [
 	'xcb-shm',
 	'xcb-xfixes',
 	'xcb-xinput',
+	'xcb-xrm',
 ]
 
 msg = ['Required for X11 backend support.']
