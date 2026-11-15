@@ -630,3 +630,27 @@ void scene_surface_set_clip(struct wlr_scene_surface *surface, struct wlr_box *c
 
 	surface_reconfigure(surface);
 }
+
+void scene_surface_freeze_feedback(struct wlr_scene_surface *surface) {
+	assert(surface->frozen);
+	if (!surface->surface) {
+		return;
+	}
+	if (surface->frozen_seq == surface->surface->current.seq) {
+		surface->frozen_feedback = wlr_presentation_surface_sampled(surface->surface);
+	}
+	if (!surface->frozen_feedback) {
+		struct wlr_addon *source_addon =
+			wlr_addon_find(&surface->surface->addons, NULL, &source_addon_impl);
+		struct scene_surface_addon *source =
+			wl_container_of(source_addon, source, addon);
+		struct wlr_scene_surface *other;
+		wl_list_for_each(other, &source->surfaces, link) {
+			if (other->frozen_seq == surface->frozen_seq && other->frozen_feedback) {
+				surface->frozen_feedback = other->frozen_feedback;
+				other->frozen_feedback = NULL;
+				break;
+			}
+		}
+	}
+}

@@ -29,4 +29,6 @@ void scene_surface_set_clip(struct wlr_scene_surface *surface, struct wlr_box *c
 
 bool scene_buffer_copy(struct wlr_scene_buffer *dst, struct wlr_scene_buffer *src);
 
+void scene_surface_freeze_feedback(struct wlr_scene_surface *surface);
+
 #endif
