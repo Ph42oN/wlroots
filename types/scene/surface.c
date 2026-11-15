@@ -50,7 +50,8 @@ static bool surface_output_visible(struct wlr_surface *surface,
 
 // Update the outputs that the surface is visible on and send enter/leave
 // events as necessary. Returns true if the surface is visible on any output.
-static bool surface_update_outputs(struct wlr_surface *surface) {
+static bool surface_update_outputs(struct wlr_surface *surface,
+		struct wlr_scene *removed_scene) {
 	// To avoid sending redundant leave/enter events when a surface is hidden and then shown
 	// without moving to a different output the following policy is implemented:
 	//
@@ -81,6 +82,13 @@ static bool surface_update_outputs(struct wlr_surface *surface) {
 	wl_list_for_each_safe(entered, tmp, &surface->current_outputs, link) {
 		bool managed = false;
 		bool active = surface_output_visible(surface, entered->output, &managed);
+		// The removed node may have been this scene's last surface node.
+		if (removed_scene) {
+			struct wlr_scene_output *removed_scene_output;
+			wl_list_for_each(removed_scene_output, &removed_scene->outputs, link) {
+				managed |= entered->output == removed_scene_output->output;
+			}
+		}
 		if (!managed) {
 			continue;
 		}
@@ -175,7 +183,7 @@ static void handle_scene_buffer_outputs_update(
 		wl_container_of(listener, surface, outputs_update);
 	struct wlr_scene *scene = scene_node_get_root(&surface->buffer->node);
 
-	bool visible = surface_update_outputs(surface->surface);
+	bool visible = surface_update_outputs(surface->surface, NULL);
 	// If the surface is no longer visible on any output, keep the last sent
 	// preferred configuration to avoid unnecessary redraws
 	if (!visible) {
@@ -448,6 +456,9 @@ static void surface_addon_destroy(struct wlr_addon *addon) {
 	scene_buffer_unmark_client_buffer(surface->buffer);
 
 	wl_list_remove(&surface->link);
+	if (!surface->surface_destroyed) {
+		surface_update_outputs(surface->surface, scene_node_get_root(&surface->buffer->node));
+	}
 	wlr_addon_finish(&surface->addon);
 
 	wl_list_remove(&surface->outputs_update.link);
