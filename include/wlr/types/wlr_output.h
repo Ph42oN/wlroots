@@ -278,6 +278,9 @@ struct wlr_output {
 		struct wlr_output_image_description image_description_value;
 		struct wlr_color_transform *color_transform;
 		struct wlr_color_primaries default_primaries_value;
+
+		// Dispatch sequence when needs_frame was set.
+		uint64_t needs_frame_dispatch_seq;
 	} WLR_PRIVATE;
 };
 

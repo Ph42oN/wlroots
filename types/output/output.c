@@ -10,6 +10,7 @@
 #include <wlr/util/log.h>
 #include "types/wlr_output.h"
 #include "util/env.h"
+#include "util/event_loop.h"
 #include "util/global.h"
 
 #define OUTPUT_VERSION 4
@@ -992,6 +993,7 @@ void wlr_output_update_needs_frame(struct wlr_output *output) {
 		return;
 	}
 	output->needs_frame = true;
+	output->needs_frame_dispatch_seq = event_loop_get_dispatch_seq(output->event_loop);
 	wl_signal_emit_mutable(&output->events.needs_frame, NULL);
 }
 
