@@ -11,8 +11,10 @@
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/util/transform.h>
+#include "render/drm_syncobj_merger.h"
 #include "types/wlr_presentation_time.h"
 #include "types/wlr_scene.h"
+#include "wlr/util/log.h"
 
 #include <wlr/config.h>
 
@@ -213,12 +215,23 @@ static void handle_scene_buffer_output_sample(
 	const struct wlr_scene_output_sample_event *event = data;
 	struct wlr_output *output = event->output->output;
 
-	if (!surface->frozen && surface->surface && event->release_timeline) {
-		struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
-			wlr_linux_drm_syncobj_v1_get_surface_state(surface->surface);
-		if (syncobj_surface_state != NULL) {
-			wlr_linux_drm_syncobj_v1_state_add_release_point(syncobj_surface_state,
-				event->release_timeline, event->release_point, output->event_loop);
+	struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
+		surface->surface ? wlr_linux_drm_syncobj_v1_get_surface_state(surface->surface) : NULL;
+	struct wlr_drm_syncobj_merger *release_merger = surface->frozen ?
+		surface->frozen_release : (syncobj_surface_state ?
+		syncobj_surface_state->release_merger : NULL);
+	if (release_merger) {
+		bool ok = true;
+		if (event->release_timeline) {
+			ok = wlr_drm_syncobj_merger_add(release_merger, event->release_timeline,
+				event->release_point, output->event_loop);
+		} else if (surface->frozen_buffer) {
+			ok = wlr_drm_syncobj_merger_add_dmabuf(release_merger,
+				surface->frozen_buffer, output->event_loop);
+		}
+		if (!ok) {
+			wlr_log(WLR_ERROR, "Failed to record a frozen buffer release point");
+			return;
 		}
 	}
 
@@ -534,6 +547,7 @@ static void surface_addon_destroy(struct wlr_addon *addon) {
 		}
 	}
 	wlr_presentation_feedback_destroy(surface->frozen_feedback);
+	wlr_drm_syncobj_merger_unref(surface->frozen_release);
 	wlr_buffer_unlock(surface->frozen_buffer);
 	pixman_region32_fini(&surface->frozen_input);
 	wlr_addon_finish(&surface->addon);
@@ -690,6 +704,22 @@ struct wlr_scene_surface *scene_surface_create_frozen(struct wlr_scene_tree *par
 	}
 	if (buffer) {
 		copy->frozen_buffer = wlr_buffer_lock(buffer);
+	}
+	struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
+		source->surface ? wlr_linux_drm_syncobj_v1_get_surface_state(source->surface) : NULL;
+	struct wlr_drm_syncobj_merger *release_merger = source->frozen ?
+		source->frozen_release : (syncobj_surface_state ?
+		syncobj_surface_state->release_merger : NULL);
+	if (release_merger) {
+		copy->frozen_release = wlr_drm_syncobj_merger_ref(release_merger);
+		struct wlr_linux_drm_syncobj_surface_v1_state captured = {
+			.release_merger = release_merger,
+		};
+		if (buffer && !wlr_linux_drm_syncobj_v1_state_signal_release_with_buffer(
+			&captured, buffer)) {
+			wlr_scene_node_destroy(&copy->buffer->node);
+			return NULL;
+		}
 	}
 	return copy;
 }

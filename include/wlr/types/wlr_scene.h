@@ -139,6 +139,7 @@ struct wlr_scene_surface {
 		bool surface_destroyed, frozen;
 		pixman_region32_t frozen_input;
 		uint32_t frozen_seq;
+		struct wlr_drm_syncobj_merger *frozen_release; // May be NULL
 		struct wlr_presentation_feedback *frozen_feedback; // May be NULL
 		struct wlr_buffer *frozen_buffer; // May be NULL
 
