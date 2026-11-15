@@ -222,9 +222,9 @@ void wlr_scene_node_destroy(struct wlr_scene_node *node) {
 			assert(node->parent);
 		}
 
-		struct wlr_scene_node *child, *child_tmp;
-		wl_list_for_each_safe(child, child_tmp,
-				&scene_tree->children, link) {
+		while (!wl_list_empty(&scene_tree->children)) {
+			struct wlr_scene_node *child =
+				wl_container_of(scene_tree->children.next, child, link);
 			wlr_scene_node_destroy(child);
 		}
 	}
