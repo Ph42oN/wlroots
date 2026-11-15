@@ -19,6 +19,19 @@
 #include <wlr/xwayland/xwayland.h>
 #endif
 
+static bool scene_surface_output_visible(struct wlr_scene_surface *surface,
+		struct wlr_output *output, bool *managed) {
+	struct wlr_scene *scene = scene_node_get_root(&surface->buffer->node);
+	struct wlr_scene_output *scene_output;
+	wl_list_for_each(scene_output, &scene->outputs, link) {
+		if (scene_output->output == output) {
+			*managed = true;
+			return surface->buffer->active_outputs & (1ull << scene_output->index);
+		}
+	}
+	return false;
+}
+
 static double get_surface_preferred_buffer_scale(struct wlr_surface *surface) {
 	double scale = 1;
 	struct wlr_surface_output *surface_output;
@@ -118,23 +131,15 @@ static void handle_scene_buffer_outputs_update(
 	//    well as enter events for any outputs not already entered.
 	struct wlr_surface_output *entered_output, *tmp;
 	wl_list_for_each_safe(entered_output, tmp, &surface->surface->current_outputs, link) {
-		bool active = false;
-		for (size_t i = 0; i < event->size; i++) {
-			if (entered_output->output == event->active[i]->output) {
-				active = true;
-				break;
-			}
+		bool managed = false;
+		bool active = scene_surface_output_visible(surface, entered_output->output, &managed);
+		if (!managed) {
+			continue;
 		}
 
-		struct wlr_scene_output *scene_output;
-		wl_list_for_each(scene_output, &scene->outputs, link) {
-			if (scene_output->output == entered_output->output) {
-				entered_output->suspended = suspend;
-				if (!suspend && !active) {
-					wlr_surface_send_leave(surface->surface, entered_output->output);
-				}
-				break;
-			}
+		entered_output->suspended = suspend;
+		if (!suspend && !active) {
+			wlr_surface_send_leave(surface->surface, entered_output->output);
 		}
 	}
 
