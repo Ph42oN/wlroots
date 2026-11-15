@@ -27,4 +27,6 @@ bool scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
 
 void scene_surface_set_clip(struct wlr_scene_surface *surface, struct wlr_box *clip);
 
+bool scene_buffer_copy(struct wlr_scene_buffer *dst, struct wlr_scene_buffer *src);
+
 #endif

@@ -1278,6 +1278,35 @@ static struct wlr_texture *scene_buffer_get_texture(
 	return texture;
 }
 
+bool scene_buffer_copy(struct wlr_scene_buffer *dst, struct wlr_scene_buffer *src) {
+	wlr_scene_buffer_set_buffer_with_options(dst, src->buffer,
+		&(struct wlr_scene_buffer_set_buffer_options){
+			.wait_timeline = src->wait_timeline,
+			.wait_point = src->wait_point,
+		});
+	// Setting a NULL buffer on an empty node skips the wait timeline and point,
+	// so we need to set it again here.
+	scene_buffer_set_wait_timeline(dst, src->wait_timeline, src->wait_point);
+	dst->buffer_width = src->buffer_width;
+	dst->buffer_height = src->buffer_height;
+	dst->buffer_is_opaque = src->buffer_is_opaque;
+	dst->is_single_pixel_buffer = src->is_single_pixel_buffer;
+	memcpy(dst->single_pixel_buffer_color, src->single_pixel_buffer_color,
+		sizeof(dst->single_pixel_buffer_color));
+	wlr_scene_buffer_set_dest_size(dst, src->dst_width, src->dst_height);
+	wlr_scene_buffer_set_source_box(dst, &src->src_box);
+	wlr_scene_buffer_set_opaque_region(dst, &src->opaque_region);
+	wlr_scene_buffer_set_transform(dst, src->transform);
+	wlr_scene_buffer_set_opacity(dst, src->opacity);
+	wlr_scene_buffer_set_filter_mode(dst, src->filter_mode);
+	wlr_scene_buffer_set_transfer_function(dst, src->transfer_function);
+	wlr_scene_buffer_set_primaries(dst, src->primaries);
+	wlr_scene_buffer_set_color_encoding(dst, src->color_encoding);
+	wlr_scene_buffer_set_color_range(dst, src->color_range);
+	scene_node_invalidate_bounding_box(&dst->node);
+	return true;
+}
+
 void scene_node_get_size(struct wlr_scene_node *node, int *width, int *height) {
 	struct wlr_box box;
 	scene_node_get_bounding_box(node, &box);
