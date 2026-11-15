@@ -19,6 +19,8 @@
 #include <wlr/xwayland/xwayland.h>
 #endif
 
+static const struct wlr_addon_interface source_addon_impl;
+
 static bool scene_surface_output_visible(struct wlr_scene_surface *surface,
 		struct wlr_output *output, bool *managed) {
 	struct wlr_scene *scene = scene_node_get_root(&surface->buffer->node);
@@ -30,6 +32,64 @@ static bool scene_surface_output_visible(struct wlr_scene_surface *surface,
 		}
 	}
 	return false;
+}
+
+static bool surface_output_visible(struct wlr_surface *surface,
+		struct wlr_output *output, bool *managed) {
+	struct wlr_addon *source_addon = wlr_addon_find(&surface->addons, NULL,
+		&source_addon_impl);
+	struct scene_surface_addon *source = wl_container_of(source_addon, source, addon);
+	struct wlr_scene_surface *scene_surface;
+	wl_list_for_each(scene_surface, &source->surfaces, link) {
+		if (scene_surface_output_visible(scene_surface, output, managed)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Update the outputs that the surface is visible on and send enter/leave
+// events as necessary. Returns true if the surface is visible on any output.
+static bool surface_update_outputs(struct wlr_surface *surface) {
+	// To avoid sending redundant leave/enter events when a surface is hidden and then shown
+	// without moving to a different output the following policy is implemented:
+	//
+	// 1. When a surface transitions from being visible on >0 outputs to being visible on 0 outputs
+	//    don't send any leave events.
+	//
+	// 2. When a surface transitions from being visible on 0 outputs to being visible on >0 outputs
+	//    send leave events for all entered outputs on which the surface is no longer visible as
+	//    well as enter events for any outputs not already entered.
+	bool visible = false;
+	struct wlr_addon *source_addon = wlr_addon_find(&surface->addons, NULL,
+		&source_addon_impl);
+	struct scene_surface_addon *source = wl_container_of(source_addon, source, addon);
+	struct wlr_scene_surface *scene_surface;
+	wl_list_for_each(scene_surface, &source->surfaces, link) {
+		struct wlr_scene *scene = scene_node_get_root(&scene_surface->buffer->node);
+		struct wlr_scene_output *scene_output;
+		wl_list_for_each(scene_output, &scene->outputs, link) {
+			if (scene_surface->buffer->active_outputs & (1ull << scene_output->index)) {
+				visible = true;
+				// This function internally checks if an enter event was already sent for the output
+				// to avoid sending redundant events.
+				wlr_surface_send_enter(surface, scene_output->output);
+			}
+		}
+	}
+	struct wlr_surface_output *entered, *tmp;
+	wl_list_for_each_safe(entered, tmp, &surface->current_outputs, link) {
+		bool managed = false;
+		bool active = surface_output_visible(surface, entered->output, &managed);
+		if (!managed) {
+			continue;
+		}
+		entered->suspended = !visible;
+		if (visible && !active) {
+			wlr_surface_send_leave(surface, entered->output);
+		}
+	}
+	return visible;
 }
 
 static double get_surface_preferred_buffer_scale(struct wlr_surface *surface) {
@@ -113,45 +173,13 @@ static void handle_scene_buffer_outputs_update(
 		struct wl_listener *listener, void *data) {
 	struct wlr_scene_surface *surface =
 		wl_container_of(listener, surface, outputs_update);
-	struct wlr_scene_outputs_update_event *event = data;
 	struct wlr_scene *scene = scene_node_get_root(&surface->buffer->node);
 
-	// If the surface is no longer visible on any output in the scene, keep the
-	// last sent preferred configuration to avoid unnecessary redraws
-	bool suspend = event->size == 0;
-
-	// To avoid sending redundant leave/enter events when a surface is hidden and then shown
-	// without moving to a different output the following policy is implemented:
-	//
-	// 1. When a surface transitions from being visible on >0 outputs to being visible on 0 outputs
-	//    don't send any leave events.
-	//
-	// 2. When a surface transitions from being visible on 0 outputs to being visible on >0 outputs
-	//    send leave events for all entered outputs on which the surface is no longer visible as
-	//    well as enter events for any outputs not already entered.
-	struct wlr_surface_output *entered_output, *tmp;
-	wl_list_for_each_safe(entered_output, tmp, &surface->surface->current_outputs, link) {
-		bool managed = false;
-		bool active = scene_surface_output_visible(surface, entered_output->output, &managed);
-		if (!managed) {
-			continue;
-		}
-
-		entered_output->suspended = suspend;
-		if (!suspend && !active) {
-			wlr_surface_send_leave(surface->surface, entered_output->output);
-		}
-	}
-
-	// No reason to update the preferred configuration if we aren't sending leave/enter events.
-	if (suspend) {
+	bool visible = surface_update_outputs(surface->surface);
+	// If the surface is no longer visible on any output, keep the last sent
+	// preferred configuration to avoid unnecessary redraws
+	if (!visible) {
 		return;
-	}
-
-	for (size_t i = 0; i < event->size; i++) {
-		// This function internally checks if an enter event was already sent for the output
-		// to avoid sending redundant events.
-		wlr_surface_send_enter(surface->surface, event->active[i]->output);
 	}
 
 	double scale = get_surface_preferred_buffer_scale(surface->surface);
