@@ -456,6 +456,11 @@ static bool scene_buffer_point_accepts_input(struct wlr_scene_buffer *scene_buff
 	*sx += scene_surface->clip.x;
 	*sy += scene_surface->clip.y;
 
+	if (scene_surface->frozen) {
+		return *sx >= 0 && *sy >= 0 && pixman_region32_contains_point(
+			&scene_surface->frozen_input, floor(*sx), floor(*sy), NULL);
+	}
+
 	struct wlr_surface *surface = scene_surface->surface;
 #if WLR_HAS_XWAYLAND
 	struct wlr_xwayland_surface *xsurface =
@@ -480,6 +485,7 @@ static void surface_addon_destroy(struct wlr_addon *addon) {
 	if (!surface->surface_destroyed) {
 		surface_update_outputs(surface->surface, scene_node_get_root(&surface->buffer->node));
 	}
+	pixman_region32_fini(&surface->frozen_input);
 	wlr_addon_finish(&surface->addon);
 
 	wl_list_remove(&surface->outputs_update.link);
@@ -555,6 +561,7 @@ struct wlr_scene_surface *wlr_scene_surface_create(struct wlr_scene_tree *parent
 
 	surface->buffer = scene_buffer;
 	surface->surface = wlr_surface;
+	pixman_region32_init(&surface->frozen_input);
 	scene_buffer->point_accepts_input = scene_buffer_point_accepts_input;
 
 	surface->outputs_update.notify = handle_scene_buffer_outputs_update;

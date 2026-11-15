@@ -137,6 +137,7 @@ struct wlr_scene_surface {
 
 		struct wl_list link; // scene_surface_addon.surfaces
 		bool surface_destroyed, frozen;
+		pixman_region32_t frozen_input;
 
 		struct wlr_addon addon;
 
