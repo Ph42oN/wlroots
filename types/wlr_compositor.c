@@ -14,6 +14,7 @@
 #include "types/wlr_region.h"
 #include "types/wlr_subcompositor.h"
 #include "util/array.h"
+#include "util/event_loop.h"
 #include "util/time.h"
 
 #define COMPOSITOR_VERSION 6
@@ -511,6 +512,11 @@ error:
 static void surface_commit_state(struct wlr_surface *surface,
 		struct wlr_surface_state *next) {
 	assert(next->cached_state_locks == 0);
+
+	struct wl_client *client = wl_resource_get_client(surface->resource);
+	struct wl_display *display = wl_client_get_display(client);
+	struct wl_event_loop *event_loop = wl_display_get_event_loop(display);
+	surface->commit_dispatch_seq = event_loop_get_dispatch_seq(event_loop);
 
 	bool invalid_buffer = next->committed & WLR_SURFACE_STATE_BUFFER;
 
