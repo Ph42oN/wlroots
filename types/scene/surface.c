@@ -11,6 +11,7 @@
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/util/transform.h>
+#include "types/wlr_presentation_time.h"
 #include "types/wlr_scene.h"
 
 #include <wlr/config.h>
@@ -211,26 +212,45 @@ static void handle_scene_buffer_output_sample(
 		wl_container_of(listener, surface, output_sample);
 	const struct wlr_scene_output_sample_event *event = data;
 	struct wlr_output *output = event->output->output;
-	if (!surface->surface) {
-		return;
+
+	if (!surface->frozen && surface->surface && event->release_timeline) {
+		struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
+			wlr_linux_drm_syncobj_v1_get_surface_state(surface->surface);
+		if (syncobj_surface_state != NULL) {
+			wlr_linux_drm_syncobj_v1_state_add_release_point(syncobj_surface_state,
+				event->release_timeline, event->release_point, output->event_loop);
+		}
 	}
 
-	struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
-	wlr_linux_drm_syncobj_v1_get_surface_state(surface->surface);
-	if (syncobj_surface_state != NULL && event->release_timeline != NULL) {
-		wlr_linux_drm_syncobj_v1_state_add_release_point(syncobj_surface_state,
-			event->release_timeline, event->release_point, output->event_loop);
+	if (!surface->surface) {
+		presentation_feedback_set_output(surface->frozen_feedback, output,
+			event->direct_scanout);
+		surface->frozen_feedback = NULL;
+		return;
 	}
 
 	if (get_surface_frame_pacing_output(surface->surface) != output) {
 		return;
 	}
 
-	if (event->direct_scanout) {
-		wlr_presentation_surface_scanned_out_on_output(surface->surface, output);
-	} else {
-		wlr_presentation_surface_textured_on_output(surface->surface, output);
+	uint32_t seq = surface->frozen ? surface->frozen_seq : surface->surface->current.seq;
+	// Another scene node may hold feedback for the sampled commit, so look for it first.
+	struct wlr_presentation_feedback *feedback = NULL;
+	struct wlr_addon *source_addon =
+		wlr_addon_find(&surface->surface->addons, NULL, &source_addon_impl);
+	struct scene_surface_addon *source = wl_container_of(source_addon, source, addon);
+	struct wlr_scene_surface *other;
+	wl_list_for_each(other, &source->surfaces, link) {
+		if (other->frozen_seq == seq && other->frozen_feedback) {
+			feedback = other->frozen_feedback;
+			other->frozen_feedback = NULL;
+			break;
+		}
 	}
+	if (!feedback && !surface->frozen) {
+		feedback = wlr_presentation_surface_sampled(surface->surface);
+	}
+	presentation_feedback_set_output(feedback, output, event->direct_scanout);
 }
 
 static void handle_scene_buffer_frame_done(
