@@ -140,6 +140,7 @@ struct wlr_scene_surface {
 		pixman_region32_t frozen_input;
 		uint32_t frozen_seq;
 		struct wlr_presentation_feedback *frozen_feedback; // May be NULL
+		struct wlr_buffer *frozen_buffer; // May be NULL
 
 		struct wlr_addon addon;
 

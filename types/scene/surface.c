@@ -534,6 +534,7 @@ static void surface_addon_destroy(struct wlr_addon *addon) {
 		}
 	}
 	wlr_presentation_feedback_destroy(surface->frozen_feedback);
+	wlr_buffer_unlock(surface->frozen_buffer);
 	pixman_region32_fini(&surface->frozen_input);
 	wlr_addon_finish(&surface->addon);
 
@@ -649,6 +650,48 @@ void scene_surface_set_clip(struct wlr_scene_surface *surface, struct wlr_box *c
 	}
 
 	surface_reconfigure(surface);
+}
+
+struct wlr_scene_surface *scene_surface_create_frozen(struct wlr_scene_tree *parent,
+		struct wlr_scene_surface *source) {
+	assert(!source->frozen && source->surface);
+	struct wlr_scene_surface *copy = wlr_scene_surface_create(parent, source->surface);
+	if (!copy) {
+		return NULL;
+	}
+	wl_list_remove(&copy->surface_commit.link);
+	wl_list_init(&copy->surface_commit.link);
+	// Prevent in-place texture updates to the saved buffer.
+	scene_buffer_unmark_client_buffer(copy->buffer);
+	copy->frozen = true;
+	copy->frozen_seq = source->surface->current.seq;
+	copy->clip = source->clip;
+
+#if WLR_HAS_XWAYLAND
+	struct wlr_xwayland_surface *xsurface =
+		wlr_xwayland_surface_try_from_wlr_surface(source->surface);
+	if (xsurface != NULL) {
+		wlr_xwayland_surface_get_input_region(xsurface, &copy->frozen_input);
+	} else
+#endif
+	{
+		pixman_region32_copy(&copy->frozen_input,
+			&source->surface->input_region);
+	}
+	if (!scene_buffer_copy(copy->buffer, source->buffer)) {
+		wlr_scene_node_destroy(&copy->buffer->node);
+		return NULL;
+	}
+	struct wlr_buffer *buffer = source->buffer->buffer;
+	struct wlr_client_buffer *client_buffer = buffer ?
+		wlr_client_buffer_get(buffer) : NULL;
+	if (client_buffer && client_buffer->source) {
+		buffer = client_buffer->source;
+	}
+	if (buffer) {
+		copy->frozen_buffer = wlr_buffer_lock(buffer);
+	}
+	return copy;
 }
 
 void scene_surface_freeze_feedback(struct wlr_scene_surface *surface) {

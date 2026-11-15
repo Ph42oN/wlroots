@@ -31,4 +31,7 @@ bool scene_buffer_copy(struct wlr_scene_buffer *dst, struct wlr_scene_buffer *sr
 
 void scene_surface_freeze_feedback(struct wlr_scene_surface *surface);
 
+struct wlr_scene_surface *scene_surface_create_frozen(struct wlr_scene_tree *parent,
+	struct wlr_scene_surface *source);
+
 #endif
