@@ -129,6 +129,8 @@ static struct wlr_gbm_buffer *create_buffer(struct wlr_gbm_allocator *alloc,
 static void buffer_destroy(struct wlr_buffer *wlr_buffer) {
 	struct wlr_gbm_buffer *buffer = get_gbm_buffer_from_buffer(wlr_buffer);
 
+	assert(!buffer->gbm_bo_map_handle);
+
 	wlr_buffer_finish(wlr_buffer);
 
 	wlr_dmabuf_attributes_finish(&buffer->dmabuf);
@@ -147,9 +149,40 @@ static bool buffer_get_dmabuf(struct wlr_buffer *wlr_buffer,
 	return true;
 }
 
+static bool buffer_begin_data_ptr_access(struct wlr_buffer *wlr_buffer,
+		uint32_t flags, void **data, uint32_t *format, size_t *stride) {
+	struct wlr_gbm_buffer *buffer = get_gbm_buffer_from_buffer(wlr_buffer);
+	if (buffer->gbm_bo == NULL) {
+		return false;
+	}
+	uint32_t map_flags = 0;
+	if (flags & WLR_BUFFER_DATA_PTR_ACCESS_READ) {
+		map_flags |= GBM_BO_TRANSFER_READ;
+	}
+	if (flags & WLR_BUFFER_DATA_PTR_ACCESS_WRITE) {
+		map_flags |= GBM_BO_TRANSFER_WRITE;
+	}
+	uint32_t map_stride;
+	*data = gbm_bo_map(buffer->gbm_bo, 0, 0,
+			wlr_buffer->width, wlr_buffer->height, map_flags, &map_stride,
+			&buffer->gbm_bo_map_handle);
+	*format = buffer->dmabuf.format;
+	*stride = map_stride;
+	return *data != NULL;
+}
+
+static void buffer_end_data_ptr_access(struct wlr_buffer *wlr_buffer) {
+	struct wlr_gbm_buffer *buffer = get_gbm_buffer_from_buffer(wlr_buffer);
+	assert(buffer->gbm_bo_map_handle);
+	gbm_bo_unmap(buffer->gbm_bo, buffer->gbm_bo_map_handle);
+	buffer->gbm_bo_map_handle = NULL;
+}
+
 static const struct wlr_buffer_impl buffer_impl = {
 	.destroy = buffer_destroy,
 	.get_dmabuf = buffer_get_dmabuf,
+	.begin_data_ptr_access = buffer_begin_data_ptr_access,
+	.end_data_ptr_access = buffer_end_data_ptr_access,
 };
 
 static const struct wlr_allocator_interface allocator_impl;

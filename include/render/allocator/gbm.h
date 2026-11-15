@@ -13,6 +13,8 @@ struct wlr_gbm_buffer {
 
 	struct gbm_bo *gbm_bo; // NULL if the gbm_device has been destroyed
 	struct wlr_dmabuf_attributes dmabuf;
+
+	void *gbm_bo_map_handle;
 };
 
 struct wlr_gbm_allocator {
