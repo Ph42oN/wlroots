@@ -412,19 +412,15 @@ static void handle_scene_surface_surface_commit(
 		struct wl_listener *listener, void *data) {
 	struct wlr_scene_surface *surface =
 		wl_container_of(listener, surface, surface_commit);
-	struct wlr_scene_buffer *scene_buffer = surface->buffer;
 
 	surface_reconfigure(surface);
 
 	// If the surface has requested a frame done event, honour that. The
 	// frame_callback_list will be populated in this case. We should only
-	// schedule the frame however if the node is enabled and there is an
-	// output intersecting, otherwise the frame done events would never reach
-	// the surface anyway.
-	int lx, ly;
-	bool enabled = wlr_scene_node_coords(&scene_buffer->node, &lx, &ly);
+	// schedule a frame however if any scene node displaying the surface
+	// is visible, even if this node is disabled.
 	struct wlr_output *output = get_surface_frame_pacing_output(surface->surface);
-	if (!wl_list_empty(&surface->surface->current.frame_callback_list) && output && enabled) {
+	if (!wl_list_empty(&surface->surface->current.frame_callback_list) && output) {
 		wlr_output_schedule_frame(output);
 	}
 }
