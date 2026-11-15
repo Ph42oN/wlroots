@@ -133,6 +133,9 @@ struct wlr_scene_surface {
 	struct {
 		struct wlr_box clip;
 
+		struct wl_list link; // scene_surface_addon.surfaces
+		bool surface_destroyed;
+
 		struct wlr_addon addon;
 
 		struct wl_listener outputs_update;

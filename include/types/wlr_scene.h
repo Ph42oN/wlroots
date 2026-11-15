@@ -3,6 +3,11 @@
 
 #include <wlr/types/wlr_scene.h>
 
+struct scene_surface_addon {
+	struct wlr_addon addon;
+	struct wl_list surfaces; // wlr_scene_surface.link
+};
+
 struct wlr_scene *scene_node_get_root(struct wlr_scene_node *node);
 
 bool scene_node_get_extents(struct wlr_scene_node *node, struct wlr_box *box);

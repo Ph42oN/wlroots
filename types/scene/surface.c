@@ -210,6 +210,7 @@ static void scene_surface_handle_surface_destroy(
 	struct wlr_scene_surface *surface =
 		wl_container_of(listener, surface, surface_destroy);
 
+	surface->surface_destroyed = true;
 	wlr_scene_node_destroy(&surface->buffer->node);
 }
 
@@ -413,6 +414,7 @@ static void surface_addon_destroy(struct wlr_addon *addon) {
 
 	scene_buffer_unmark_client_buffer(surface->buffer);
 
+	wl_list_remove(&surface->link);
 	wlr_addon_finish(&surface->addon);
 
 	wl_list_remove(&surface->outputs_update.link);
@@ -427,6 +429,22 @@ static void surface_addon_destroy(struct wlr_addon *addon) {
 static const struct wlr_addon_interface surface_addon_impl = {
 	.name = "wlr_scene_surface",
 	.destroy = surface_addon_destroy,
+};
+
+static void source_addon_destroy(struct wlr_addon *addon) {
+	struct scene_surface_addon *source = wl_container_of(addon, source, addon);
+	while (!wl_list_empty(&source->surfaces)) {
+		struct wlr_scene_surface *surface =
+			wl_container_of(source->surfaces.next, surface, link);
+		scene_surface_handle_surface_destroy(&surface->surface_destroy, NULL);
+	}
+	wlr_addon_finish(&source->addon);
+	free(source);
+}
+
+static const struct wlr_addon_interface source_addon_impl = {
+	.name = "wlr_scene_surface_source",
+	.destroy = source_addon_destroy,
 };
 
 struct wlr_scene_surface *wlr_scene_surface_try_from_buffer(
@@ -446,6 +464,22 @@ struct wlr_scene_surface *wlr_scene_surface_create(struct wlr_scene_tree *parent
 	struct wlr_scene_surface *surface = calloc(1, sizeof(*surface));
 	if (surface == NULL) {
 		return NULL;
+	}
+
+	struct scene_surface_addon *source;
+	struct wlr_addon *source_addon = wlr_addon_find(&wlr_surface->addons, NULL,
+		&source_addon_impl);
+	if (source_addon) {
+		source = wl_container_of(source_addon, source, addon);
+	} else {
+		source = calloc(1, sizeof(*source));
+		if (!source) {
+			free(surface);
+			return NULL;
+		}
+		wl_list_init(&source->surfaces);
+		wlr_addon_init(&source->addon, &wlr_surface->addons, NULL,
+				&source_addon_impl);
 	}
 
 	struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_create(parent, NULL);
@@ -475,6 +509,7 @@ struct wlr_scene_surface *wlr_scene_surface_create(struct wlr_scene_tree *parent
 
 	wlr_addon_init(&surface->addon, &scene_buffer->node.addons,
 		scene_buffer, &surface_addon_impl);
+	wl_list_insert(&source->surfaces, &surface->link);
 
 	surface_reconfigure(surface);
 
