@@ -433,6 +433,11 @@ static void handle_scene_surface_surface_commit(
 	struct wlr_scene_surface *surface =
 		wl_container_of(listener, surface, surface_commit);
 
+	if (surface->frozen_feedback && surface->frozen_seq != surface->surface->current.seq) {
+		wlr_presentation_feedback_destroy(surface->frozen_feedback);
+		surface->frozen_feedback = NULL;
+	}
+
 	surface_reconfigure(surface);
 
 	// If the surface has requested a frame done event, honour that. The
@@ -485,6 +490,30 @@ static void surface_addon_destroy(struct wlr_addon *addon) {
 	if (!surface->surface_destroyed) {
 		surface_update_outputs(surface->surface, scene_node_get_root(&surface->buffer->node));
 	}
+	if (surface->frozen_feedback && !surface->surface_destroyed) {
+		struct wlr_addon *source_addon =
+			wlr_addon_find(&surface->surface->addons, NULL, &source_addon_impl);
+		struct scene_surface_addon *source =
+			wl_container_of(source_addon, source, addon);
+		struct wlr_scene_surface *other;
+		wl_list_for_each(other, &source->surfaces, link) {
+			uint32_t seq = other->frozen ? other->frozen_seq : other->surface->current.seq;
+			if (seq != surface->frozen_seq) {
+				continue;
+			}
+			if (other->frozen_feedback) {
+				wl_list_insert_list(&other->frozen_feedback->resources,
+					&surface->frozen_feedback->resources);
+				wl_list_init(&surface->frozen_feedback->resources);
+			} else {
+				other->frozen_feedback = surface->frozen_feedback;
+				other->frozen_seq = surface->frozen_seq;
+				surface->frozen_feedback = NULL;
+			}
+			break;
+		}
+	}
+	wlr_presentation_feedback_destroy(surface->frozen_feedback);
 	pixman_region32_fini(&surface->frozen_input);
 	wlr_addon_finish(&surface->addon);
 
