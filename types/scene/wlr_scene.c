@@ -1279,6 +1279,17 @@ static struct wlr_texture *scene_buffer_get_texture(
 }
 
 bool scene_buffer_copy(struct wlr_scene_buffer *dst, struct wlr_scene_buffer *src) {
+	if (src->texture && !src->shared_texture) {
+		struct scene_buffer_texture *shared_texture = calloc(1, sizeof(*shared_texture));
+		if (!shared_texture) {
+			return false;
+		}
+		*shared_texture = (struct scene_buffer_texture){
+			.texture = src->texture,
+			.refs = 1,
+		};
+		src->shared_texture = shared_texture;
+	}
 	wlr_scene_buffer_set_buffer_with_options(dst, src->buffer,
 		&(struct wlr_scene_buffer_set_buffer_options){
 			.wait_timeline = src->wait_timeline,
@@ -1287,6 +1298,11 @@ bool scene_buffer_copy(struct wlr_scene_buffer *dst, struct wlr_scene_buffer *sr
 	// Setting a NULL buffer on an empty node skips the wait timeline and point,
 	// so we need to set it again here.
 	scene_buffer_set_wait_timeline(dst, src->wait_timeline, src->wait_point);
+	if (src->texture) {
+		scene_buffer_set_texture(dst, src->texture);
+		dst->shared_texture = src->shared_texture;
+		dst->shared_texture->refs++;
+	}
 	dst->buffer_width = src->buffer_width;
 	dst->buffer_height = src->buffer_height;
 	dst->buffer_is_opaque = src->buffer_is_opaque;
