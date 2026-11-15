@@ -904,7 +904,16 @@ static void scene_buffer_handle_renderer_destroy(struct wl_listener *listener,
 static void scene_buffer_set_texture(struct wlr_scene_buffer *scene_buffer,
 		struct wlr_texture *texture) {
 	wl_list_remove(&scene_buffer->renderer_destroy.link);
-	wlr_texture_destroy(scene_buffer->texture);
+	if (scene_buffer->shared_texture) {
+		struct scene_buffer_texture *shared_texture = scene_buffer->shared_texture;
+		if (--shared_texture->refs == 0) {
+			wlr_texture_destroy(shared_texture->texture);
+			free(shared_texture);
+		}
+		scene_buffer->shared_texture = NULL;
+	} else {
+		wlr_texture_destroy(scene_buffer->texture);
+	}
 	scene_buffer->texture = texture;
 
 	if (texture != NULL) {

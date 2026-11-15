@@ -8,6 +8,11 @@ struct scene_surface_addon {
 	struct wl_list surfaces; // wlr_scene_surface.link
 };
 
+struct scene_buffer_texture {
+	struct wlr_texture *texture;
+	size_t refs;
+};
+
 struct wlr_scene *scene_node_get_root(struct wlr_scene_node *node);
 
 bool scene_node_get_extents(struct wlr_scene_node *node, struct wlr_box *box);

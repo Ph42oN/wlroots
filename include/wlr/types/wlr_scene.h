@@ -219,6 +219,8 @@ struct wlr_scene_buffer {
 		struct wl_listener buffer_release;
 		struct wl_listener renderer_destroy;
 
+		struct scene_buffer_texture *shared_texture; // May be NULL
+
 		// True if the underlying buffer is a wlr_single_pixel_buffer_v1
 		bool is_single_pixel_buffer;
 		// If is_single_pixel_buffer is set, contains the color of the buffer
