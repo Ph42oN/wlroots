@@ -128,13 +128,15 @@ struct wlr_scene {
 /** A scene-graph node displaying a single surface. */
 struct wlr_scene_surface {
 	struct wlr_scene_buffer *buffer;
+
+	// NULL for saved buffers whose surface have been destroyed
 	struct wlr_surface *surface;
 
 	struct {
 		struct wlr_box clip;
 
 		struct wl_list link; // scene_surface_addon.surfaces
-		bool surface_destroyed;
+		bool surface_destroyed, frozen;
 
 		struct wlr_addon addon;
 

@@ -182,6 +182,9 @@ static void handle_scene_buffer_outputs_update(
 	struct wlr_scene_surface *surface =
 		wl_container_of(listener, surface, outputs_update);
 	struct wlr_scene *scene = scene_node_get_root(&surface->buffer->node);
+	if (!surface->surface) {
+		return;
+	}
 
 	bool visible = surface_update_outputs(surface->surface, NULL);
 	// If the surface is no longer visible on any output, keep the last sent
@@ -208,6 +211,9 @@ static void handle_scene_buffer_output_sample(
 		wl_container_of(listener, surface, output_sample);
 	const struct wlr_scene_output_sample_event *event = data;
 	struct wlr_output *output = event->output->output;
+	if (!surface->surface) {
+		return;
+	}
 
 	struct wlr_linux_drm_syncobj_surface_v1_state *syncobj_surface_state =
 	wlr_linux_drm_syncobj_v1_get_surface_state(surface->surface);
@@ -232,6 +238,9 @@ static void handle_scene_buffer_frame_done(
 	struct wlr_scene_surface *surface =
 		wl_container_of(listener, surface, frame_done);
 	struct wlr_scene_frame_done_event *event = data;
+	if (!surface->surface) {
+		return;
+	}
 	if (get_surface_frame_pacing_output(surface->surface) != event->output->output) {
 		return;
 	}
@@ -241,6 +250,9 @@ static void handle_scene_buffer_frame_done(
 
 void wlr_scene_surface_send_frame_done(struct wlr_scene_surface *scene_surface,
 		const struct timespec *when) {
+	if (!scene_surface->surface) {
+		return;
+	}
 	if (!pixman_region32_empty(&scene_surface->buffer->node.visible)) {
 		wlr_surface_send_frame_done(scene_surface->surface, when);
 	}
@@ -252,6 +264,14 @@ static void scene_surface_handle_surface_destroy(
 		wl_container_of(listener, surface, surface_destroy);
 
 	surface->surface_destroyed = true;
+	if (surface->frozen) {
+		wl_list_remove(&surface->link);
+		wl_list_init(&surface->link);
+		wl_list_remove(&surface->surface_destroy.link);
+		wl_list_init(&surface->surface_destroy.link);
+		surface->surface = NULL;
+		return;
+	}
 	wlr_scene_node_destroy(&surface->buffer->node);
 }
 
@@ -429,6 +449,9 @@ static bool scene_buffer_point_accepts_input(struct wlr_scene_buffer *scene_buff
 		double *sx, double *sy) {
 	struct wlr_scene_surface *scene_surface =
 		wlr_scene_surface_try_from_buffer(scene_buffer);
+	if (!scene_surface) {
+		return false;
+	}
 
 	*sx += scene_surface->clip.x;
 	*sy += scene_surface->clip.y;
@@ -449,7 +472,9 @@ static bool scene_buffer_point_accepts_input(struct wlr_scene_buffer *scene_buff
 static void surface_addon_destroy(struct wlr_addon *addon) {
 	struct wlr_scene_surface *surface = wl_container_of(addon, surface, addon);
 
-	scene_buffer_unmark_client_buffer(surface->buffer);
+	if (!surface->frozen) {
+		scene_buffer_unmark_client_buffer(surface->buffer);
+	}
 
 	wl_list_remove(&surface->link);
 	if (!surface->surface_destroyed) {
@@ -496,7 +521,7 @@ struct wlr_scene_surface *wlr_scene_surface_try_from_buffer(
 	}
 
 	struct wlr_scene_surface *surface = wl_container_of(addon, surface, addon);
-	return surface;
+	return surface->surface ? surface : NULL;
 }
 
 struct wlr_scene_surface *wlr_scene_surface_create(struct wlr_scene_tree *parent,
