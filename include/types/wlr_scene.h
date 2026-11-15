@@ -34,4 +34,6 @@ void scene_surface_freeze_feedback(struct wlr_scene_surface *surface);
 struct wlr_scene_surface *scene_surface_create_frozen(struct wlr_scene_tree *parent,
 	struct wlr_scene_surface *source);
 
+void scene_node_set_frozen(struct wlr_scene_node *node, bool frozen);
+
 #endif

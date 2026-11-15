@@ -78,6 +78,7 @@ struct wlr_scene_node {
 
 	struct {
 		pixman_region32_t visible;
+		bool frozen;
 	} WLR_PRIVATE;
 };
 
