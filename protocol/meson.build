@@ -1,5 +1,5 @@
 wayland_protos = dependency('wayland-protocols',
-	version: '>=1.48',
+	version: '>=1.50',
 	fallback: 'wayland-protocols',
 	default_options: ['tests=false'],
 )
