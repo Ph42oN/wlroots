@@ -36,4 +36,6 @@ struct wlr_scene_surface *scene_surface_create_frozen(struct wlr_scene_tree *par
 
 void scene_node_set_frozen(struct wlr_scene_node *node, bool frozen);
 
+struct wlr_scene_tree *scene_tree_create_frozen(struct wlr_scene_tree *tree);
+
 #endif
