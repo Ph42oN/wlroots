@@ -97,6 +97,8 @@ struct wlr_scene_tree {
 	struct {
 		struct wlr_box bounding_box;
 		bool bounding_box_valid;
+		struct wlr_scene_tree *snapshot; // May be NULL
+		struct wlr_scene_tree *freeze_owner; // May be NULL
 	} WLR_PRIVATE;
 };
 
@@ -307,6 +309,24 @@ struct wlr_scene_layer_surface_v1 {
 	} WLR_PRIVATE;
 };
 
+/**
+ * Save a tree's current contents for atomic layout transactions. Changes to the
+ * tree and its surfaces are displayed after wlr_scene_tree_end_freeze.
+ *
+ * Freeze the common ancestor of nodes which may move or be reparented, and
+ * keep that tree under the same parent until the freeze ends. Root trees cannot
+ * be frozen.
+ *
+ * On failure, returns false and leave the tree unfrozen. Destroying the tree
+ * releases its saved buffers. Saved buffers remain visible if their surface is
+ * destroyed.
+ */
+bool wlr_scene_tree_do_freeze(struct wlr_scene_tree *tree);
+/**
+ * Display the tree's current contents and release its saved buffers. Call for
+ * all affected trees before rendering on an atomic layout transaction.
+ */
+void wlr_scene_tree_end_freeze(struct wlr_scene_tree *tree);
 /**
  * Immediately destroy the scene-graph node.
  */

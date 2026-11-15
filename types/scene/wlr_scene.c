@@ -191,6 +191,11 @@ void wlr_scene_node_destroy(struct wlr_scene_node *node) {
 	wl_signal_emit_mutable(&node->events.destroy, NULL);
 	wlr_addon_set_finish(&node->addons);
 
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
+		scene_tree_finish_freeze(scene_tree);
+	}
+
 	wlr_scene_node_set_enabled(node, false);
 
 	struct wlr_scene *scene = scene_node_get_root(node);
