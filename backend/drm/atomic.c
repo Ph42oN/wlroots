@@ -68,6 +68,9 @@ static bool atomic_commit(drmModeAtomicReq *req, struct wlr_drm_backend *drm,
 		wlr_log(WLR_DEBUG, "(Atomic commit flags: %s)",
 			flags_str ? flags_str : "<error>");
 		free(flags_str);
+		for (size_t i = 0; i < state->connectors_len; i++) {
+			drm_connector_print_debug_info(state->connectors[i].connector, log_level);
+		}
 		return false;
 	}
 
