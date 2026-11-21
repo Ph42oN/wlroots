@@ -628,7 +628,8 @@ struct wlr_output *wlr_x11_output_create(struct wlr_backend *backend) {
 		XCB_CW_COLORMAP | XCB_CW_CURSOR;
 	uint32_t values[] = {
 		0,
-		XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY,
+		XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY |
+			XCB_EVENT_MASK_FOCUS_CHANGE,
 		x11->colormap,
 		x11->transparent_cursor,
 	};
