@@ -139,35 +139,27 @@ static struct wlr_xwayland_surface *lookup_surface(struct wlr_xwm *xwm,
 	return NULL;
 }
 
-void wlr_xwayland_surface_get_input_region(const struct wlr_xwayland_surface *xsurface,
-		pixman_region32_t *region) {
-	pixman_region32_copy(region, &xsurface->surface->input_region);
-	pixman_region32_intersect_rect(region, region, 0, 0,
-		xsurface->width, xsurface->height);
-	if (xsurface->has_input_shape) {
-		pixman_region32_intersect(region, region, &xsurface->input_shape);
-	}
-}
-
 bool wlr_xwayland_surface_point_accepts_input(
 		const struct wlr_xwayland_surface *xsurface, double sx, double sy) {
-	if (sx < 0 || sx >= xsurface->width ||
-			sy < 0 || sy >= xsurface->height ||
-			!wlr_surface_point_accepts_input(xsurface->surface, sx, sy)) {
-		return false;
+	if (pixman_region32_empty(&xsurface->input_shape)) {
+		return wlr_surface_point_accepts_input(xsurface->surface, sx, sy);
 	}
 
-	return !xsurface->has_input_shape ||
-		pixman_region32_contains_point(&xsurface->input_shape,
-			floor(sx), floor(sy), NULL);
+	return pixman_region32_contains_point(&xsurface->input_shape,
+		floor(sx), floor(sy), NULL);
 }
 
-static bool read_surface_shape_region(struct wlr_xwm *xwm,
-		xcb_shape_get_rectangles_cookie_t cookie, pixman_region32_t *region) {
+static void read_surface_shape_region(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface, xcb_shape_kind_t kind,
+		pixman_region32_t *region) {
+	xcb_shape_get_rectangles_cookie_t cookie =
+		xcb_shape_get_rectangles(xwm->xcb_conn, xsurface->window_id, kind);
 	xcb_shape_get_rectangles_reply_t *reply =
 		xcb_shape_get_rectangles_reply(xwm->xcb_conn, cookie, NULL);
 	if (reply == NULL) {
-		return false;
+		wlr_log(WLR_ERROR, "xcb_shape_get_rectangles_reply failed for window %u, kind %u",
+			(unsigned)xsurface->window_id, (unsigned)kind);
+		return;
 	}
 
 	int len = xcb_shape_get_rectangles_rectangles_length(reply);
@@ -178,63 +170,54 @@ static bool read_surface_shape_region(struct wlr_xwm *xwm,
 	}
 
 	free(reply);
-	return true;
 }
 
-static void read_surface_input_shape(struct wlr_xwm *xwm,
-		struct wlr_xwayland_surface *xsurface) {
-	if (!xwm->shape_input_supported) {
+static void xwm_update_surface_shape(struct wlr_xwm *xwm,
+		struct wlr_xwayland_surface *xsurface, xcb_shape_kind_t kind) {
+	pixman_region32_t default_region, bounding_region, input_region, clip_region;
+
+	if (xwm->shape == NULL || !xwm->shape->present) {
 		return;
 	}
 
-	pixman_region32_t bounding_region, input_region;
 	pixman_region32_init(&bounding_region);
 	pixman_region32_init(&input_region);
+	pixman_region32_init(&clip_region);
 
-	xcb_shape_get_rectangles_cookie_t bounding_cookie =
-		xcb_shape_get_rectangles(xwm->xcb_conn, xsurface->window_id,
-			XCB_SHAPE_SK_BOUNDING);
-	xcb_shape_get_rectangles_cookie_t input_cookie =
-		xcb_shape_get_rectangles(xwm->xcb_conn, xsurface->window_id,
-			XCB_SHAPE_SK_INPUT);
-
-	bool bounding_ok = read_surface_shape_region(xwm, bounding_cookie,
-		&bounding_region);
-	bool input_ok = read_surface_shape_region(xwm, input_cookie,
-		&input_region);
-	if (!bounding_ok || !input_ok) {
-		pixman_region32_fini(&input_region);
-		pixman_region32_fini(&bounding_region);
-		return;
-	}
-
-	// Per the Shape protocol, the effective input region is the intersection
-	// of the client input, default input and client bounding regions. This is
-	// only used for input handling; it does not affect rendering.
-	pixman_region32_intersect(&input_region, &input_region, &bounding_region);
-
-	pixman_region32_t full_region;
-	pixman_region32_init_rect(&full_region, 0, 0,
-		xsurface->width, xsurface->height);
-
-	bool has_input_shape = !pixman_region32_equal(&input_region, &full_region);
-	bool changed = xsurface->has_input_shape != has_input_shape ||
-		(has_input_shape &&
-			!pixman_region32_equal(&xsurface->input_shape, &input_region));
-
-	if (changed) {
-		xsurface->has_input_shape = has_input_shape;
-		if (has_input_shape) {
-			pixman_region32_copy(&xsurface->input_shape, &input_region);
-		} else {
-			pixman_region32_clear(&xsurface->input_shape);
+	pixman_region32_init_rect(&default_region, 0, 0, xsurface->width, xsurface->height);
+	read_surface_shape_region(xwm, xsurface, XCB_SHAPE_SK_BOUNDING, &bounding_region);
+	pixman_region32_intersect(&bounding_region, &bounding_region, &default_region);
+	if (kind == XCB_SHAPE_SK_BOUNDING) {
+		if (!pixman_region32_equal(&bounding_region, &xsurface->bounding_shape)) {
+			pixman_region32_copy(&xsurface->bounding_shape, &bounding_region);
+			wl_signal_emit_mutable(&xsurface->events.set_bounding_shape, NULL);
 		}
-		wl_signal_emit_mutable(&xsurface->events.set_input_shape, NULL);
 	}
 
-	pixman_region32_fini(&full_region);
-	pixman_region32_fini(&input_region);
+	if (kind == XCB_SHAPE_SK_BOUNDING || kind == XCB_SHAPE_SK_INPUT) {
+		read_surface_shape_region(xwm, xsurface, XCB_SHAPE_SK_INPUT, &input_region);
+		pixman_region32_intersect(&input_region, &bounding_region, &input_region);
+
+		if (!pixman_region32_equal(&input_region, &xsurface->input_shape)) {
+			pixman_region32_copy(&xsurface->input_shape, &input_region);
+			wl_signal_emit_mutable(&xsurface->events.set_input_shape, NULL);
+		}
+	}
+
+	if (kind == XCB_SHAPE_SK_BOUNDING || kind == XCB_SHAPE_SK_CLIP) {
+		read_surface_shape_region(xwm, xsurface, XCB_SHAPE_SK_CLIP, &clip_region);
+		pixman_region32_intersect(&clip_region, &bounding_region, &clip_region);
+
+		if (!pixman_region32_equal(&clip_region, &xsurface->clip_shape)) {
+			pixman_region32_copy(&xsurface->clip_shape, &clip_region);
+			wl_signal_emit_mutable(&xsurface->events.set_clip_shape, NULL);
+		}
+	}
+
+	pixman_region32_fini(&default_region);
 	pixman_region32_fini(&bounding_region);
+	pixman_region32_fini(&input_region);
+	pixman_region32_fini(&clip_region);
 }
 
 static int xwayland_surface_handle_ping_timeout(void *data) {
@@ -314,6 +297,8 @@ static struct wlr_xwayland_surface *xwayland_surface_create(
 	wl_list_init(&surface->parent_link);
 	wl_list_init(&surface->unpaired_link);
 	pixman_region32_init(&surface->input_shape);
+	pixman_region32_init(&surface->bounding_shape);
+	pixman_region32_init(&surface->clip_shape);
 
 	wl_signal_init(&surface->events.destroy);
 	wl_signal_init(&surface->events.request_configure);
@@ -348,6 +333,8 @@ static struct wlr_xwayland_surface *xwayland_surface_create(
 	wl_signal_init(&surface->events.set_opacity);
 	wl_signal_init(&surface->events.set_icon);
 	wl_signal_init(&surface->events.set_input_shape);
+	wl_signal_init(&surface->events.set_bounding_shape);
+	wl_signal_init(&surface->events.set_clip_shape);
 	wl_signal_init(&surface->events.focus_in);
 	wl_signal_init(&surface->events.grab_focus);
 	wl_signal_init(&surface->events.map_request);
@@ -360,9 +347,9 @@ static struct wlr_xwayland_surface *xwayland_surface_create(
 	}
 	free(geometry_reply);
 
-	if (xwm->shape_input_supported) {
+	if (xwm->shape != NULL && xwm->shape->present) {
 		xcb_shape_select_input(xwm->xcb_conn, window_id, true);
-		read_surface_input_shape(xwm, surface);
+		xwm_update_surface_shape(xwm, surface, XCB_SHAPE_SK_BOUNDING);
 	}
 
 	struct wl_display *display = xwm->xwayland->wl_display;
@@ -718,6 +705,8 @@ static void xwayland_surface_destroy(struct wlr_xwayland_surface *xsurface) {
 	assert(wl_list_empty(&xsurface->events.set_opacity.listener_list));
 	assert(wl_list_empty(&xsurface->events.set_icon.listener_list));
 	assert(wl_list_empty(&xsurface->events.set_input_shape.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_bounding_shape.listener_list));
+	assert(wl_list_empty(&xsurface->events.set_clip_shape.listener_list));
 	assert(wl_list_empty(&xsurface->events.focus_in.listener_list));
 	assert(wl_list_empty(&xsurface->events.grab_focus.listener_list));
 	assert(wl_list_empty(&xsurface->events.map_request.listener_list));
@@ -757,6 +746,8 @@ static void xwayland_surface_destroy(struct wlr_xwayland_surface *xsurface) {
 	free(xsurface->size_hints);
 	free(xsurface->strut_partial);
 	pixman_region32_fini(&xsurface->input_shape);
+	pixman_region32_fini(&xsurface->bounding_shape);
+	pixman_region32_fini(&xsurface->clip_shape);
 	free(xsurface);
 }
 
@@ -1448,23 +1439,19 @@ static void xwm_handle_configure_notify(struct wlr_xwm *xwm,
 
 	if (geometry_changed) {
 		wl_signal_emit_mutable(&xsurface->events.set_geometry, NULL);
+		xwm_update_surface_shape(xwm, xsurface, XCB_SHAPE_SK_BOUNDING);
 	}
 }
 
 static void xwm_handle_shape_notify(struct wlr_xwm *xwm,
 		xcb_shape_notify_event_t *ev) {
-	if (ev->shape_kind != XCB_SHAPE_SK_BOUNDING &&
-			ev->shape_kind != XCB_SHAPE_SK_INPUT) {
-		return;
-	}
-
 	struct wlr_xwayland_surface *xsurface =
 		lookup_surface(xwm, ev->affected_window);
 	if (xsurface == NULL) {
 		return;
 	}
 
-	read_surface_input_shape(xwm, xsurface);
+	xwm_update_surface_shape(xwm, xsurface, ev->shape_kind);
 }
 
 static void xsurface_set_wm_state(struct wlr_xwayland_surface *xsurface) {
@@ -2166,7 +2153,7 @@ static int read_x11_events(struct wlr_xwm *xwm) {
 			continue;
 		}
 
-		if (xwm->shape_input_supported &&
+		if (xwm->shape != NULL && xwm->shape->present &&
 				(event->response_type & XCB_EVENT_RESPONSE_TYPE_MASK) ==
 					xwm->shape->first_event + XCB_SHAPE_NOTIFY) {
 			xwm_handle_shape_notify(xwm, (xcb_shape_notify_event_t *)event);
