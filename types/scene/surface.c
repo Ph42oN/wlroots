@@ -242,6 +242,42 @@ static int min(int a, int b) {
 	return a < b ? a : b;
 }
 
+#if WLR_HAS_XWAYLAND
+static void scene_surface_sync_xwayland_shape(struct wlr_scene_surface *surface) {
+	struct wlr_xwayland_surface *xsurface =
+		wlr_xwayland_surface_try_from_wlr_surface(surface->surface);
+	if (xsurface == NULL) {
+		return;
+	}
+
+	pixman_region32_t default_region, shape;
+	pixman_region32_init_rect(&default_region, 0, 0, xsurface->width, xsurface->height);
+
+	if (pixman_region32_equal(&default_region, &xsurface->bounding_shape)) {
+		wlr_scene_buffer_set_shape(surface->buffer, NULL);
+	} else {
+		pixman_region32_init(&shape);
+		pixman_region32_copy(&shape, &xsurface->bounding_shape);
+		pixman_region32_intersect_rect(&shape, &shape, 0, 0,
+			surface->surface->current.width, surface->surface->current.height);
+		if (!wlr_box_empty(&surface->clip)) {
+			pixman_region32_translate(&shape, -surface->clip.x, -surface->clip.y);
+		}
+		wlr_scene_buffer_set_shape(surface->buffer, &shape);
+		pixman_region32_fini(&shape);
+	}
+
+	pixman_region32_fini(&default_region);
+}
+
+static void scene_surface_handle_xwayland_set_bounding_shape(
+		struct wl_listener *listener, void *data) {
+	struct wlr_scene_surface *surface = wl_container_of(listener,
+		surface, xwayland_surface_set_bounding_shape);
+	scene_surface_sync_xwayland_shape(surface);
+}
+#endif
+
 static void surface_reconfigure(struct wlr_scene_surface *scene_surface) {
 	struct wlr_scene_buffer *scene_buffer = scene_surface->buffer;
 	struct wlr_surface *surface = scene_surface->surface;
@@ -420,6 +456,13 @@ static void surface_addon_destroy(struct wlr_addon *addon) {
 	wl_list_remove(&surface->frame_done.link);
 	wl_list_remove(&surface->surface_destroy.link);
 	wl_list_remove(&surface->surface_commit.link);
+#if WLR_HAS_XWAYLAND
+	struct wlr_xwayland_surface *xsurface =
+		wlr_xwayland_surface_try_from_wlr_surface(surface->surface);
+	if (xsurface != NULL) {
+		wl_list_remove(&surface->xwayland_surface_set_bounding_shape.link);
+	}
+#endif
 
 	free(surface);
 }
@@ -476,6 +519,17 @@ struct wlr_scene_surface *wlr_scene_surface_create(struct wlr_scene_tree *parent
 	wlr_addon_init(&surface->addon, &scene_buffer->node.addons,
 		scene_buffer, &surface_addon_impl);
 
+#if WLR_HAS_XWAYLAND
+	struct wlr_xwayland_surface *xsurface =
+		wlr_xwayland_surface_try_from_wlr_surface(wlr_surface);
+	if (xsurface != NULL) {
+		surface->xwayland_surface_set_bounding_shape.notify =
+			scene_surface_handle_xwayland_set_bounding_shape;
+		wl_signal_add(&xsurface->events.set_bounding_shape,
+			&surface->xwayland_surface_set_bounding_shape);
+		scene_surface_sync_xwayland_shape(surface);
+	}
+#endif
 	surface_reconfigure(surface);
 
 	return surface;
