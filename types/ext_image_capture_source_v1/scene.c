@@ -1,3 +1,4 @@
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wlr/backend/interface.h>
@@ -391,6 +392,7 @@ static struct tracked_cursor *tracked_cursor_create(struct wlr_output_cursor *re
 
 struct scene_output_source {
 	struct scene_source base;
+	struct wlr_addon addon;
 
 	struct wlr_scene_output *ref_output;
 	struct wl_list cursors; // tracked_cursor.link
@@ -461,6 +463,7 @@ static void output_source_destroy(struct scene_output_source *source) {
 	wl_list_for_each_safe(tracked, tmp, &source->cursors, link) {
 		tracked_cursor_destroy(tracked);
 	}
+	wlr_addon_finish(&source->addon);
 	source_finish(&source->base);
 	free(source);
 }
@@ -470,16 +473,36 @@ static void output_source_handle_ref_output_destroy(struct wl_listener *listener
 	output_source_destroy(source);
 }
 
+static void output_source_addon_destroy(struct wlr_addon *addon) {
+	struct scene_output_source *source = wl_container_of(addon, source, addon);
+	output_source_destroy(source);
+}
+
+static const struct wlr_addon_interface output_source_addon_impl = {
+	.name = "wlr_ext_output_image_capture_source_v1_scene_output",
+	.destroy = output_source_addon_destroy,
+};
+
 struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_with_scene_output(
 		struct wlr_scene_output *reference_output) {
-	struct scene_output_source *source = calloc(1, sizeof(*source));
+	struct scene_output_source *source;
+	struct wlr_output *real_output = reference_output->output;
+	struct wlr_addon *addon = wlr_addon_find(&real_output->addons, NULL,
+		&output_source_addon_impl);
+	if (addon != NULL) {
+		source = wl_container_of(addon, source, addon);
+		assert(source->ref_output == reference_output);
+		return &source->base.base;
+	}
+
+	source = calloc(1, sizeof(*source));
 	if (source == NULL) {
 		return NULL;
 	}
 
-	struct wlr_output *real_output = reference_output->output;
 	source_init(&source->base, WLR_SCENE_CAPTURE_SOURCE_OUTPUT, reference_output->scene,
 		real_output->event_loop, real_output->allocator, real_output->renderer);
+	wlr_addon_init(&source->addon, &real_output->addons, NULL, &output_source_addon_impl);
 
 	source->ref_output = reference_output;
 	wl_list_init(&source->cursors);
