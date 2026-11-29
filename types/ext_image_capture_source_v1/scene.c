@@ -11,6 +11,7 @@
 
 enum scene_source_type {
 	WLR_SCENE_CAPTURE_SOURCE_NODE,
+	WLR_SCENE_CAPTURE_SOURCE_OUTPUT,
 };
 
 struct scene_source {
@@ -315,12 +316,57 @@ struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_w
 	return &source->base.base;
 }
 
+struct scene_output_source {
+	struct scene_source base;
+
+	struct wlr_scene_output *ref_output;
+
+	struct wl_listener ref_output_destroy;
+};
+
+static void output_source_destroy(struct scene_output_source *source) {
+	wl_list_remove(&source->ref_output_destroy.link);
+	source_finish(&source->base);
+	free(source);
+}
+
+static void output_source_handle_ref_output_destroy(struct wl_listener *listener, void *data) {
+	struct scene_output_source *source = wl_container_of(listener, source, ref_output_destroy);
+	output_source_destroy(source);
+}
+
+struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_with_scene_output(
+		struct wlr_scene_output *reference_output) {
+	struct scene_output_source *source = calloc(1, sizeof(*source));
+	if (source == NULL) {
+		return NULL;
+	}
+
+	struct wlr_output *real_output = reference_output->output;
+	source_init(&source->base, WLR_SCENE_CAPTURE_SOURCE_OUTPUT, reference_output->scene,
+		real_output->event_loop, real_output->allocator, real_output->renderer);
+
+	source->ref_output = reference_output;
+
+	source->ref_output_destroy.notify = output_source_handle_ref_output_destroy;
+	wl_signal_add(&reference_output->events.destroy, &source->ref_output_destroy);
+
+	return &source->base.base;
+}
+
 static void scene_source_get_extents(const struct scene_source *source,
 		struct wlr_box *extents) {
 	switch (source->type) {
 	case WLR_SCENE_CAPTURE_SOURCE_NODE:;
 		struct scene_node_source *node_source = wl_container_of(source, node_source, base);
 		scene_node_get_extents(node_source->node, extents);
+		break;
+	case WLR_SCENE_CAPTURE_SOURCE_OUTPUT:;
+		struct scene_output_source *output_source = wl_container_of(source, output_source, base);
+		extents->x = output_source->ref_output->x;
+		extents->y = output_source->ref_output->y;
+		wlr_output_effective_resolution(output_source->ref_output->output,
+			&extents->width, &extents->height);
 		break;
 	}
 }
