@@ -37,6 +37,7 @@ struct scene_node_source_frame_event {
 
 static void scene_source_get_extents(const struct scene_source *source,
 	struct wlr_box *extents);
+static float scene_source_get_scale(const struct scene_source *source);
 
 static size_t last_output_num = 0;
 
@@ -49,12 +50,16 @@ static void source_render(struct scene_source *source) {
 		return;
 	}
 
+	float scale = scene_source_get_scale(source);
 	wlr_scene_output_set_position(scene_output, extents.x, extents.y);
+	int buffer_width = (int)ceilf(extents.width * scale);
+	int buffer_height = (int)ceilf(extents.height * scale);
 
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	wlr_output_state_set_enabled(&state, true);
-	wlr_output_state_set_custom_mode(&state, extents.width, extents.height, 0);
+	wlr_output_state_set_scale(&state, scale);
+	wlr_output_state_set_custom_mode(&state, buffer_width, buffer_height, 0);
 	bool ok = wlr_scene_output_build_state(scene_output, &state, NULL) &&
 		wlr_output_commit_state(scene_output->output, &state);
 	wlr_output_state_finish(&state);
@@ -369,4 +374,17 @@ static void scene_source_get_extents(const struct scene_source *source,
 			&extents->width, &extents->height);
 		break;
 	}
+}
+
+static float scene_source_get_scale(const struct scene_source *source) {
+	float result = 1.0f;
+	switch (source->type) {
+	case WLR_SCENE_CAPTURE_SOURCE_NODE:
+		break;
+	case WLR_SCENE_CAPTURE_SOURCE_OUTPUT:;
+		struct scene_output_source *output_source = wl_container_of(source, output_source, base);
+		result = output_source->ref_output->output->scale;
+		break;
+	}
+	return result;
 }
