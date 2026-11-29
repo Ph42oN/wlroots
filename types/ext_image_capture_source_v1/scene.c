@@ -24,6 +24,7 @@ struct scene_source {
 	struct wlr_scene_output *scene_output;
 
 	size_t num_started;
+	bool with_cursors;
 
 	struct wl_listener scene_output_destroy;
 	struct wl_listener output_frame;
@@ -38,6 +39,7 @@ struct scene_node_source_frame_event {
 static void scene_source_get_extents(const struct scene_source *source,
 	struct wlr_box *extents);
 static float scene_source_get_scale(const struct scene_source *source);
+static void scene_source_update_cursors(const struct scene_source *source);
 
 static size_t last_output_num = 0;
 
@@ -77,6 +79,9 @@ static void source_start(struct wlr_ext_image_capture_source_v1 *base, bool with
 	if (source->num_started > 1) {
 		return;
 	}
+
+	source->with_cursors = with_cursors;
+	scene_source_update_cursors(source);
 
 	source_render(source);
 
@@ -321,16 +326,141 @@ struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_w
 	return &source->base.base;
 }
 
+struct tracked_cursor {
+	struct wl_list link; // scene_output_source.cursors
+	struct wlr_output_cursor *source;
+	struct wlr_output_cursor *puppet;
+
+	struct wl_listener source_texture_update;
+	struct wl_listener source_destroy;
+};
+
+static void tracked_cursor_handle_update(struct wl_listener *listener, void *data) {
+	struct tracked_cursor *tracked = wl_container_of(listener, tracked, source_texture_update);
+
+	struct wlr_output_cursor *source = tracked->source;
+	// both outputs have the same scale
+	float scale = source->output->scale;
+	int width = (int)ceil(source->width / scale);
+	int height = (int)ceil(source->height / scale);
+	int hotspot_x = (int)round(source->hotspot_x / scale);
+	int hotspot_y = (int)round(source->hotspot_y / scale);
+
+	output_cursor_set_texture(tracked->puppet, source->texture, false,
+		&source->src_box, width, height, source->transform, hotspot_x, hotspot_y,
+		source->wait_timeline, source->wait_point);
+}
+
+static void tracked_cursor_destroy(struct tracked_cursor *cursor) {
+	wl_list_remove(&cursor->source_texture_update.link);
+	wl_list_remove(&cursor->source_destroy.link);
+	wl_list_remove(&cursor->link);
+	wlr_output_cursor_destroy(cursor->puppet);
+	free(cursor);
+}
+
+static void tracked_cursor_handle_destroy(struct wl_listener *listener, void *data) {
+	struct tracked_cursor *tracked = wl_container_of(listener, tracked, source_destroy);
+	tracked_cursor_destroy(tracked);
+}
+
+static struct tracked_cursor *tracked_cursor_create(struct wlr_output_cursor *ref,
+		struct wlr_output *target) {
+	struct tracked_cursor *tracked = calloc(1, sizeof(*tracked));
+	if (tracked == NULL) {
+		return NULL;
+	}
+	tracked->puppet = wlr_output_cursor_create(target);
+	if (tracked->puppet == NULL) {
+		free(tracked);
+		return NULL;
+	}
+	tracked->source = ref;
+
+	tracked->source_texture_update.notify = tracked_cursor_handle_update;
+	wl_signal_add(&ref->events.texture_update, &tracked->source_texture_update);
+	tracked->source_destroy.notify = tracked_cursor_handle_destroy;
+	wl_signal_add(&ref->events.destroy, &tracked->source_destroy);
+
+	// set initial texture
+	tracked_cursor_handle_update(&tracked->source_texture_update, NULL);
+
+	return tracked;
+}
+
+
 struct scene_output_source {
 	struct scene_source base;
 
 	struct wlr_scene_output *ref_output;
+	struct wl_list cursors; // tracked_cursor.link
 
+	struct wl_listener ref_output_commit;
 	struct wl_listener ref_output_destroy;
 };
 
+static struct tracked_cursor *find_tracked_cursor(struct scene_output_source *source,
+		struct wlr_output_cursor *source_cursor) {
+	struct tracked_cursor *tracked;
+	wl_list_for_each(tracked, &source->cursors, link) {
+		if (tracked->source == source_cursor) {
+			return tracked;
+		}
+	}
+	return NULL;
+}
+
+static void scene_output_source_update_painted_cursors(struct scene_output_source *source) {
+	struct wlr_output *real_output = source->ref_output->output;
+	struct wlr_output_cursor *source_cursor;
+	wl_list_for_each(source_cursor, &real_output->cursors, link) {
+		struct tracked_cursor *tracked = find_tracked_cursor(source, source_cursor);
+		if (tracked == NULL) {
+			tracked = tracked_cursor_create(source_cursor, &source->base.output);
+			if (tracked == NULL) {
+				return;
+			}
+			wl_list_insert(&source->cursors, &tracked->link);
+		}
+
+		// both outputs have the same scale
+		if (tracked->puppet->x != tracked->source->x
+				|| tracked->puppet->y != tracked->source->y) {
+			float scale = real_output->scale;
+			double x = tracked->source->x / scale;
+			double y = tracked->source->y / scale;
+			wlr_output_cursor_move(tracked->puppet, x, y);
+		}
+	}
+}
+
+static void scene_output_source_update_cursors(struct scene_output_source *source) {
+	if (source->base.num_started == 0) {
+		struct tracked_cursor *tracked, *tmp;
+		wl_list_for_each_safe(tracked, tmp, &source->cursors, link) {
+			tracked_cursor_destroy(tracked);
+		}
+		return;
+	}
+
+	if (source->base.with_cursors) {
+		scene_output_source_update_painted_cursors(source);
+	}
+}
+
+static void output_source_handle_ref_output_commit(struct wl_listener *listener, void *data) {
+	struct scene_output_source *source = wl_container_of(listener, source, ref_output_commit);
+
+	scene_output_source_update_cursors(source);
+}
+
 static void output_source_destroy(struct scene_output_source *source) {
+	wl_list_remove(&source->ref_output_commit.link);
 	wl_list_remove(&source->ref_output_destroy.link);
+	struct tracked_cursor *tracked, *tmp;
+	wl_list_for_each_safe(tracked, tmp, &source->cursors, link) {
+		tracked_cursor_destroy(tracked);
+	}
 	source_finish(&source->base);
 	free(source);
 }
@@ -352,7 +482,10 @@ struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_w
 		real_output->event_loop, real_output->allocator, real_output->renderer);
 
 	source->ref_output = reference_output;
+	wl_list_init(&source->cursors);
 
+	source->ref_output_commit.notify = output_source_handle_ref_output_commit;
+	wl_signal_add(&real_output->events.commit, &source->ref_output_commit);
 	source->ref_output_destroy.notify = output_source_handle_ref_output_destroy;
 	wl_signal_add(&reference_output->events.destroy, &source->ref_output_destroy);
 
@@ -387,4 +520,16 @@ static float scene_source_get_scale(const struct scene_source *source) {
 		break;
 	}
 	return result;
+}
+
+static void scene_source_update_cursors(const struct scene_source *source) {
+	switch (source->type) {
+	case WLR_SCENE_CAPTURE_SOURCE_NODE:
+		// no cursor on node sources yet
+		break;
+	case WLR_SCENE_CAPTURE_SOURCE_OUTPUT:;
+		struct scene_output_source *output_source = wl_container_of(source, output_source, base);
+		scene_output_source_update_cursors(output_source);
+		break;
+	}
 }
