@@ -368,9 +368,42 @@ static void drag_handle_keyboard_key(struct wlr_seat_keyboard_grab *grab,
 
 static void drag_handle_keyboard_modifiers(struct wlr_seat_keyboard_grab *grab,
 		const struct wlr_keyboard_modifiers *modifiers) {
-	//struct wlr_keyboard *keyboard = grab->seat->keyboard_state.keyboard;
-	// TODO change the dnd action based on what modifier is pressed on the
-	// keyboard
+	struct wlr_drag *drag = grab->data;
+	if (drag->source == NULL) {
+		return;
+	}
+
+	// Shift -> move, Ctrl -> copy, per the Wayland DnD actions appendix
+	// (wayland.freedesktop.org/docs/html/apa.html). No match means no
+	// compositor override, leaving the existing source/preferred-action
+	// negotiation in data_offer_choose_action untouched.
+	uint32_t mods = modifiers->depressed | modifiers->latched;
+	uint32_t action = 0;
+	if (mods & WLR_MODIFIER_SHIFT) {
+		action = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+	} else if (mods & WLR_MODIFIER_CTRL) {
+		action = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+	}
+
+	if (drag->source->compositor_action == action) {
+		return;
+	}
+	drag->source->compositor_action = action;
+
+	if (drag->focus_client == NULL) {
+		return;
+	}
+
+	// Same offer-selection pattern as drag_set_focus() above: walk the seat's
+	// drag offers and update the ones belonging to the focused client.
+	struct wlr_data_offer *offer;
+	wl_list_for_each(offer, &drag->focus_client->seat->drag_offers, link) {
+		struct wl_client *client = wl_resource_get_client(offer->resource);
+		if (offer->source == drag->source &&
+				client == drag->focus_client->client) {
+			data_offer_update_action(offer);
+		}
+	}
 }
 
 static void drag_handle_keyboard_cancel(struct wlr_seat_keyboard_grab *grab) {
