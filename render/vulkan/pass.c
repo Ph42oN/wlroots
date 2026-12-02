@@ -709,15 +709,16 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
 				linear_color[3],
 			},
 		};
-		VkClearRect clear_rect = {
-			.layerCount = 1,
-		};
+		VkClearRect clear_rects[clip_rects_len];
 		for (int i = 0; i < clip_rects_len; i++) {
 			const pixman_box32_t *rect = &clip_rects[i];
 			render_pass_mark_box_updated(pass, rect);
-			convert_pixman_box_to_vk_rect(rect, &clear_rect.rect);
-			vkCmdClearAttachments(cb, 1, &clear_att, 1, &clear_rect);
+			VkClearRect *clear_rect = &clear_rects[i];
+			clear_rect->baseArrayLayer = 0;
+			clear_rect->layerCount = 1;
+			convert_pixman_box_to_vk_rect(rect, &clear_rect->rect);
 		}
+		vkCmdClearAttachments(cb, 1, &clear_att, clip_rects_len, clear_rects);
 		break;
 	}
 
