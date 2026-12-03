@@ -9,8 +9,11 @@
 
 struct wlr_pixman_pixel_format {
 	uint32_t drm_format;
-	pixman_format_code_t pixman_format;
+	uint32_t pixman_format; // pixman_format_code_t if supported, zero otherwise
 };
+
+extern const struct wlr_pixman_pixel_format pixman_pixel_formats[];
+extern const size_t pixman_pixel_formats_len;
 
 struct wlr_pixman_buffer;
 
@@ -51,7 +54,12 @@ struct wlr_pixman_render_pass {
 	struct wlr_pixman_buffer *buffer;
 };
 
-pixman_format_code_t get_pixman_format_from_drm(uint32_t fmt);
+/**
+ * Get a Pixman format code from a DRM format code.
+ *
+ * Returns a pixman_format_code_t, or zero if no matching format is found.
+ */
+uint32_t get_pixman_format_from_drm(uint32_t fmt);
 uint32_t get_drm_format_from_pixman(pixman_format_code_t fmt);
 const uint32_t *get_pixman_drm_formats(size_t *len);
 
