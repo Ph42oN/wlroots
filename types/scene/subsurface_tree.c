@@ -282,7 +282,7 @@ static struct wlr_scene_subsurface_tree_surface *scene_surface_tree_create_surfa
 	subsurface_tree_reconfigure(subsurface_tree);
 
 	subsurface_tree->scene_destroy.notify = subsurface_tree_handle_scene_destroy;
-	wl_signal_add(&subsurface_tree->tree->node.events.destroy, &subsurface_tree->scene_destroy);
+	wl_signal_add(&subsurface_tree->scene_surface->buffer->node.events.destroy, &subsurface_tree->scene_destroy);
 
 	subsurface_tree->surface_destroy.notify = subsurface_tree_handle_surface_destroy;
 	wl_signal_add(&surface->events.destroy, &subsurface_tree->surface_destroy);
