@@ -1,9 +1,11 @@
 #include <assert.h>
+#include <drm_fourcc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wlr/backend/interface.h>
 #include <wlr/interfaces/wlr_ext_image_capture_source_v1.h>
 #include <wlr/interfaces/wlr_output.h>
+#include <wlr/render/swapchain.h>
 #include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/util/log.h>
 
@@ -41,6 +43,8 @@ static void scene_source_get_extents(const struct scene_source *source,
 	struct wlr_box *extents);
 static float scene_source_get_scale(const struct scene_source *source);
 static void scene_source_update_cursors(const struct scene_source *source);
+static struct wlr_ext_image_capture_source_v1_cursor *scene_source_get_pointer_cursor(
+	const struct scene_source *source);
 
 static size_t last_output_num = 0;
 
@@ -130,11 +134,18 @@ static void source_copy_frame(struct wlr_ext_image_capture_source_v1 *base,
 	}
 }
 
+static struct wlr_ext_image_capture_source_v1_cursor *source_get_pointer_cursor(
+		struct wlr_ext_image_capture_source_v1 *base, struct wlr_seat *seat) {
+	struct scene_source *source = wl_container_of(base, source, base);
+	return scene_source_get_pointer_cursor(source);
+}
+
 static const struct wlr_ext_image_capture_source_v1_interface source_impl = {
 	.start = source_start,
 	.stop = source_stop,
 	.request_frame = source_request_frame,
 	.copy_frame = source_copy_frame,
+	.get_pointer_cursor = source_get_pointer_cursor,
 };
 
 static const struct wlr_backend_impl backend_impl = {0};
@@ -397,9 +408,101 @@ struct scene_output_source {
 	struct wlr_scene_output *ref_output;
 	struct wl_list cursors; // tracked_cursor.link
 
+	// wlr_output has no notion of seats or pointers. Feed a single cursor source
+	// with whatever sets the first cursor.
+	struct {
+		struct wlr_ext_image_capture_source_v1_cursor base;
+		struct session_cursor *tracked;
+		bool needs_frame;
+	} cursor_source;
+
 	struct wl_listener ref_output_commit;
 	struct wl_listener ref_output_destroy;
 };
+
+struct session_cursor {
+	struct scene_output_source *parent;
+	struct wlr_output_cursor *source;
+
+	struct wl_listener source_texture_update;
+	struct wl_listener source_destroy;
+};
+
+static void session_cursor_update(struct session_cursor *cursor) {
+	struct scene_output_source *parent = cursor->parent;
+	struct wlr_ext_image_capture_source_v1_cursor *source = &parent->cursor_source.base;
+	source->entered = cursor->source->enabled && cursor->source->visible;
+	if (source->entered) {
+		source->x = round(cursor->source->x);
+		source->y = round(cursor->source->y);
+		source->hotspot.x = cursor->source->hotspot_x;
+		source->hotspot.y = cursor->source->hotspot_y;
+	}
+	wl_signal_emit_mutable(&source->events.update, NULL);
+}
+
+static void session_cursor_handle_update(struct wl_listener *listener, void *data) {
+	struct session_cursor *cursor = wl_container_of(listener, cursor, source_texture_update);
+	struct scene_output_source *parent = cursor->parent;
+	struct wlr_output_cursor *source = cursor->source;
+
+	session_cursor_update(cursor);
+
+	if (source->texture == NULL || !parent->cursor_source.base.entered) {
+		return;
+	}
+
+	struct wlr_ext_image_capture_source_v1 *img_source =
+		&parent->cursor_source.base.base;
+	if (source->width != img_source->width || source->height != img_source->height) {
+		img_source->width = source->width;
+		img_source->height = source->height;
+		wl_signal_emit_mutable(&img_source->events.constraints_update, NULL);
+	}
+
+	pixman_region32_t full_damage;
+	pixman_region32_init_rect(&full_damage, 0, 0, source->width, source->height);
+	struct wlr_ext_image_capture_source_v1_frame_event frame_event = {
+		.damage = &full_damage,
+	};
+	wl_signal_emit_mutable(&img_source->events.frame, &frame_event);
+	parent->cursor_source.needs_frame = false;
+}
+
+static void session_cursor_destroy(struct session_cursor *cursor) {
+	if (cursor != NULL) {
+		cursor->parent->cursor_source.base.entered = false;
+		wl_signal_emit_mutable(&cursor->parent->cursor_source.base.events.update, NULL);
+
+		cursor->parent->cursor_source.tracked = NULL;
+		wl_list_remove(&cursor->source_texture_update.link);
+		wl_list_remove(&cursor->source_destroy.link);
+		free(cursor);
+	}
+}
+
+static void session_cursor_handle_destroy(struct wl_listener *listener, void *data) {
+	struct session_cursor *tracked = wl_container_of(listener, tracked, source_destroy);
+	session_cursor_destroy(tracked);
+}
+
+static struct session_cursor *session_cursor_create(struct wlr_output_cursor *ref,
+		struct scene_output_source *parent) {
+	struct session_cursor *cursor = calloc(1, sizeof(*cursor));
+	if (cursor == NULL) {
+		return NULL;
+	}
+
+	cursor->parent = parent;
+	cursor->source = ref;
+
+	cursor->source_texture_update.notify = session_cursor_handle_update;
+	wl_signal_add(&ref->events.texture_update, &cursor->source_texture_update);
+	cursor->source_destroy.notify = session_cursor_handle_destroy;
+	wl_signal_add(&ref->events.destroy, &cursor->source_destroy);
+
+	return cursor;
+}
 
 static struct tracked_cursor *find_tracked_cursor(struct scene_output_source *source,
 		struct wlr_output_cursor *source_cursor) {
@@ -436,18 +539,49 @@ static void scene_output_source_update_painted_cursors(struct scene_output_sourc
 	}
 }
 
+static struct wlr_output_cursor* get_first_cursor(struct wlr_output *output) {
+	struct wlr_output_cursor *first_cursor;
+	wl_list_for_each(first_cursor, &output->cursors, link) {
+		return first_cursor;
+	}
+	return NULL;
+}
+
+static void scene_output_source_update_session_cursor(struct scene_output_source *source) {
+	if (source->cursor_source.tracked == NULL) {
+		struct wlr_output *real_output = source->ref_output->output;
+		struct wlr_output_cursor *first_cursor = get_first_cursor(real_output);
+		if (first_cursor == NULL) {
+			return;
+		}
+		source->cursor_source.tracked = session_cursor_create(first_cursor, source);
+		if (source->cursor_source.tracked == NULL) {
+			return;
+		}
+	}
+
+	struct session_cursor *tracked = source->cursor_source.tracked;
+	session_cursor_update(tracked);
+	if (source->cursor_source.needs_frame) {
+		session_cursor_handle_update(&tracked->source_texture_update, NULL);
+	}
+}
+
 static void scene_output_source_update_cursors(struct scene_output_source *source) {
 	if (source->base.num_started == 0) {
 		struct tracked_cursor *tracked, *tmp;
 		wl_list_for_each_safe(tracked, tmp, &source->cursors, link) {
 			tracked_cursor_destroy(tracked);
 		}
+		session_cursor_destroy(source->cursor_source.tracked);
 		return;
 	}
 
 	if (source->base.with_cursors) {
 		scene_output_source_update_painted_cursors(source);
 	}
+
+	scene_output_source_update_session_cursor(source);
 }
 
 static void output_source_handle_ref_output_commit(struct wl_listener *listener, void *data) {
@@ -463,6 +597,8 @@ static void output_source_destroy(struct scene_output_source *source) {
 	wl_list_for_each_safe(tracked, tmp, &source->cursors, link) {
 		tracked_cursor_destroy(tracked);
 	}
+	wlr_ext_image_capture_source_v1_cursor_finish(&source->cursor_source.base);
+	session_cursor_destroy(source->cursor_source.tracked);
 	wlr_addon_finish(&source->addon);
 	source_finish(&source->base);
 	free(source);
@@ -481,6 +617,41 @@ static void output_source_addon_destroy(struct wlr_addon *addon) {
 static const struct wlr_addon_interface output_source_addon_impl = {
 	.name = "wlr_ext_output_image_capture_source_v1_scene_output",
 	.destroy = output_source_addon_destroy,
+};
+
+static void cursor_source_request_frame(struct wlr_ext_image_capture_source_v1 *base,
+		bool schedule_frame) {
+	struct scene_output_source *source = wl_container_of(base, source, cursor_source.base);
+	if (schedule_frame) {
+		wlr_output_update_needs_frame(source->ref_output->output);
+		source->cursor_source.needs_frame = true;
+	}
+}
+
+static void cursor_source_copy_frame(struct wlr_ext_image_capture_source_v1 *base,
+		struct wlr_ext_image_copy_capture_frame_v1 *frame,
+		struct wlr_ext_image_capture_source_v1_frame_event *base_event) {
+	struct scene_output_source *source = wl_container_of(base, source, cursor_source.base);
+
+	struct wlr_output_cursor *src_cursor = source->cursor_source.tracked->source;
+	if (src_cursor == NULL || src_cursor->texture == NULL) {
+		wlr_ext_image_copy_capture_frame_v1_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_STOPPED);
+		return;
+	}
+
+	if (!wlr_ext_image_copy_capture_frame_v1_copy_texture(frame, src_cursor->texture)) {
+		return;
+	}
+
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+
+	wlr_ext_image_copy_capture_frame_v1_ready(frame, WL_OUTPUT_TRANSFORM_NORMAL, &now);
+}
+
+static const struct wlr_ext_image_capture_source_v1_interface cursor_source_impl = {
+	.request_frame = cursor_source_request_frame,
+	.copy_frame = cursor_source_copy_frame,
 };
 
 struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_with_scene_output(
@@ -506,6 +677,22 @@ struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_w
 
 	source->ref_output = reference_output;
 	wl_list_init(&source->cursors);
+	wlr_ext_image_capture_source_v1_cursor_init(&source->cursor_source.base,
+		&cursor_source_impl);
+
+	// Retrieve renderer formats. Size will be updated later
+	struct wlr_drm_format format = {0};
+	if (!output_pick_format(&source->base.output, NULL, &format, DRM_FORMAT_ARGB8888)) {
+		goto err_cursor_formats;
+	}
+	struct wlr_swapchain *dummy = wlr_swapchain_create(real_output->allocator,
+		24, 24, &format);
+	if (!dummy) {
+		goto err_cursor_formats;
+	}
+	wlr_ext_image_capture_source_v1_set_constraints_from_swapchain(
+		&source->cursor_source.base.base, dummy, source->base.output.renderer);
+	wlr_swapchain_destroy(dummy);
 
 	source->ref_output_commit.notify = output_source_handle_ref_output_commit;
 	wl_signal_add(&real_output->events.commit, &source->ref_output_commit);
@@ -513,6 +700,13 @@ struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_w
 	wl_signal_add(&reference_output->events.destroy, &source->ref_output_destroy);
 
 	return &source->base.base;
+
+err_cursor_formats:
+	wlr_ext_image_capture_source_v1_cursor_finish(&source->cursor_source.base);
+	wl_list_remove(&source->addon.link);
+	source_finish(&source->base);
+	free(source);
+	return NULL;
 }
 
 static void scene_source_get_extents(const struct scene_source *source,
@@ -555,4 +749,20 @@ static void scene_source_update_cursors(const struct scene_source *source) {
 		scene_output_source_update_cursors(output_source);
 		break;
 	}
+}
+
+static struct wlr_ext_image_capture_source_v1_cursor *scene_source_get_pointer_cursor(
+		const struct scene_source *base) {
+	struct wlr_ext_image_capture_source_v1_cursor *result = NULL;
+	struct scene_source *source = wl_container_of(base, source, base);
+	switch (source->type) {
+	case WLR_SCENE_CAPTURE_SOURCE_NODE:
+		// no cursor on node sources yet
+		break;
+	case WLR_SCENE_CAPTURE_SOURCE_OUTPUT:;
+		struct scene_output_source *output_source = wl_container_of(source, output_source, base);
+		result = &output_source->cursor_source.base;
+		break;
+	}
+	return result;
 }
