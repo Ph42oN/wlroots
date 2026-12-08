@@ -178,12 +178,25 @@ static struct wlr_output_configuration_head_v1 *config_head_from_resource(
 	return wl_resource_get_user_data(resource);
 }
 
+static bool config_head_check_field(
+		struct wlr_output_configuration_head_v1 *config_head,
+		enum wlr_output_configuration_head_v1_state_field field) {
+	if (config_head->committed & field) {
+		wl_resource_post_error(config_head->resource,
+			ZWLR_OUTPUT_CONFIGURATION_HEAD_V1_ERROR_ALREADY_SET,
+			"property has already been set");
+		return false;
+	}
+	return true;
+}
+
 static void config_head_handle_set_mode(struct wl_client *client,
 		struct wl_resource *config_head_resource,
 		struct wl_resource *mode_resource) {
 	struct wlr_output_configuration_head_v1 *config_head =
 		config_head_from_resource(config_head_resource);
-	if (config_head == NULL) {
+	if (config_head == NULL || !config_head_check_field(config_head,
+			WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_MODE)) {
 		return;
 	}
 
@@ -208,6 +221,7 @@ static void config_head_handle_set_mode(struct wl_client *client,
 		return;
 	}
 
+	config_head->committed |= WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_MODE;
 	config_head->state.mode = mode;
 	if (mode != NULL) {
 		config_head->state.custom_mode.width = 0;
@@ -221,7 +235,8 @@ static void config_head_handle_set_custom_mode(struct wl_client *client,
 		int32_t refresh) {
 	struct wlr_output_configuration_head_v1 *config_head =
 		config_head_from_resource(config_head_resource);
-	if (config_head == NULL) {
+	if (config_head == NULL || !config_head_check_field(config_head,
+			WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_MODE)) {
 		return;
 	}
 
@@ -232,6 +247,7 @@ static void config_head_handle_set_custom_mode(struct wl_client *client,
 		return;
 	}
 
+	config_head->committed |= WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_MODE;
 	config_head->state.mode = NULL;
 	config_head->state.custom_mode.width = width;
 	config_head->state.custom_mode.height = height;
@@ -242,10 +258,12 @@ static void config_head_handle_set_position(struct wl_client *client,
 		struct wl_resource *config_head_resource, int32_t x, int32_t y) {
 	struct wlr_output_configuration_head_v1 *config_head =
 		config_head_from_resource(config_head_resource);
-	if (config_head == NULL) {
+	if (config_head == NULL || !config_head_check_field(config_head,
+			WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_POSITION)) {
 		return;
 	}
 
+	config_head->committed |= WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_POSITION;
 	config_head->state.x = x;
 	config_head->state.y = y;
 }
@@ -254,7 +272,8 @@ static void config_head_handle_set_transform(struct wl_client *client,
 		struct wl_resource *config_head_resource, int32_t transform) {
 	struct wlr_output_configuration_head_v1 *config_head =
 		config_head_from_resource(config_head_resource);
-	if (config_head == NULL) {
+	if (config_head == NULL || !config_head_check_field(config_head,
+			WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_TRANSFORM)) {
 		return;
 	}
 
@@ -265,6 +284,7 @@ static void config_head_handle_set_transform(struct wl_client *client,
 		return;
 	}
 
+	config_head->committed |= WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_TRANSFORM;
 	config_head->state.transform = transform;
 }
 
@@ -272,7 +292,8 @@ static void config_head_handle_set_scale(struct wl_client *client,
 		struct wl_resource *config_head_resource, wl_fixed_t scale_fixed) {
 	struct wlr_output_configuration_head_v1 *config_head =
 		config_head_from_resource(config_head_resource);
-	if (config_head == NULL) {
+	if (config_head == NULL || !config_head_check_field(config_head,
+			WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_SCALE)) {
 		return;
 	}
 
@@ -284,6 +305,7 @@ static void config_head_handle_set_scale(struct wl_client *client,
 		return;
 	}
 
+	config_head->committed |= WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_SCALE;
 	config_head->state.scale = scale;
 }
 
@@ -291,7 +313,8 @@ static void config_head_handle_set_adaptive_sync(struct wl_client *client,
 		struct wl_resource *config_head_resource, uint32_t state) {
 	struct wlr_output_configuration_head_v1 *config_head =
 		config_head_from_resource(config_head_resource);
-	if (config_head == NULL) {
+	if (config_head == NULL || !config_head_check_field(config_head,
+			WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_ADAPTIVE_SYNC)) {
 		return;
 	}
 
@@ -306,8 +329,10 @@ static void config_head_handle_set_adaptive_sync(struct wl_client *client,
 		wl_resource_post_error(config_head_resource,
 			ZWLR_OUTPUT_CONFIGURATION_HEAD_V1_ERROR_INVALID_ADAPTIVE_SYNC_STATE,
 			"client requested invalid adaptive sync state %" PRIu32, state);
-		break;
+		return;
 	}
+
+	config_head->committed |= WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_ADAPTIVE_SYNC;
 }
 
 static const struct zwlr_output_configuration_head_v1_interface config_head_impl = {
