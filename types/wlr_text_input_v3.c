@@ -1,6 +1,8 @@
 #include <assert.h>
+#include <inttypes.h>
 #include <stdlib.h>
 #include <stddef.h>
+#include <wayland-server-protocol.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/util/log.h>
@@ -137,6 +139,16 @@ static void text_input_set_text_change_cause(struct wl_client *client,
 	if (!text_input) {
 		return;
 	}
+
+	uint32_t version = wl_resource_get_version(resource);
+	if (!zwp_text_input_v3_change_cause_is_valid(cause, version)) {
+		wl_resource_post_error(wl_client_get_object(client, 1),
+			WL_DISPLAY_ERROR_INVALID_METHOD,
+			"Invalid text change cause %"PRIu32" for zwp_text_input_v3#%"PRIu32,
+			cause, wl_resource_get_id(resource));
+		return;
+	}
+
 	text_input->pending.text_change_cause = cause;
 }
 
@@ -146,6 +158,17 @@ static void text_input_set_content_type(struct wl_client *client,
 	if (!text_input) {
 		return;
 	}
+
+	uint32_t version = wl_resource_get_version(resource);
+	if (!zwp_text_input_v3_content_hint_is_valid(hint, version) ||
+			!zwp_text_input_v3_content_purpose_is_valid(purpose, version)) {
+		wl_resource_post_error(wl_client_get_object(client, 1),
+			WL_DISPLAY_ERROR_INVALID_METHOD,
+			"Invalid content type %"PRIu32"/%"PRIu32" for zwp_text_input_v3#%"PRIu32,
+			hint, purpose, wl_resource_get_id(resource));
+		return;
+	}
+
 	text_input->pending.features |= WLR_TEXT_INPUT_V3_FEATURE_CONTENT_TYPE;
 	text_input->pending.content_type.hint = hint;
 	text_input->pending.content_type.purpose = purpose;
