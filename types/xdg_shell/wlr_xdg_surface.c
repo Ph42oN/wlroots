@@ -317,8 +317,8 @@ static void xdg_surface_role_commit(struct wlr_surface *wlr_surface) {
 	assert(surface != NULL);
 
 	if (surface->surface->unmap_commit) {
-		reset_xdg_surface_role_object(surface);
 		reset_xdg_surface(surface);
+		reset_xdg_surface_role_object(surface);
 
 		assert(!surface->initialized);
 		assert(!surface->initial_commit);
@@ -512,8 +512,9 @@ static void destroy_xdg_surface_role_object(struct wlr_xdg_surface *surface) {
 
 static void xdg_surface_handle_role_resource_destroy(struct wl_listener *listener, void *data) {
 	struct wlr_xdg_surface *surface = wl_container_of(listener, surface, role_resource_destroy);
-	destroy_xdg_surface_role_object(surface);
+	wlr_surface_unmap(surface->surface);
 	reset_xdg_surface(surface);
+	destroy_xdg_surface_role_object(surface);
 }
 
 void set_xdg_surface_role_object(struct wlr_xdg_surface *surface,
@@ -527,8 +528,9 @@ void set_xdg_surface_role_object(struct wlr_xdg_surface *surface,
 }
 
 void destroy_xdg_surface(struct wlr_xdg_surface *surface) {
-	destroy_xdg_surface_role_object(surface);
+	wlr_surface_unmap(surface->surface);
 	reset_xdg_surface(surface);
+	destroy_xdg_surface_role_object(surface);
 
 	wl_signal_emit_mutable(&surface->events.destroy, NULL);
 
