@@ -508,6 +508,17 @@ int xwm_handle_xfixes_selection_notify(struct wlr_xwm *xwm,
 			}
 		}
 
+		if (event->subtype == XCB_XFIXES_SELECTION_EVENT_SELECTION_WINDOW_DESTROY ||
+				event->subtype == XCB_XFIXES_SELECTION_EVENT_SELECTION_CLIENT_CLOSE) {
+			struct wlr_xwm_selection_transfer *transfer, *tmp;
+			wl_list_for_each_safe(transfer, tmp, &selection->incoming, link) {
+				if (transfer->incr || !transfer->property_reply) {
+					wlr_log(WLR_DEBUG, "selection owner went away, ending transfer");
+					xwm_selection_transfer_destroy(transfer);
+				}
+			}
+		}
+
 		selection->owner = XCB_WINDOW_NONE;
 		return 1;
 	}
