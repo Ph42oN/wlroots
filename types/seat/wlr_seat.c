@@ -8,6 +8,7 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/util/log.h>
+#include "types/wlr_data_device.h"
 #include "types/wlr_seat.h"
 #include "util/global.h"
 
@@ -218,6 +219,11 @@ void wlr_seat_destroy(struct wlr_seat *seat) {
 		return;
 	}
 
+	// End any active drag before clearing focus and emitting destroy
+	if (seat->drag) {
+		drag_destroy(seat->drag);
+	}
+
 	wlr_seat_pointer_clear_focus(seat);
 	wlr_seat_keyboard_clear_focus(seat);
 
@@ -259,6 +265,7 @@ void wlr_seat_destroy(struct wlr_seat *seat) {
 
 	wlr_data_source_destroy(seat->selection_source);
 	wlr_primary_selection_source_destroy(seat->primary_selection_source);
+	wlr_data_source_destroy(seat->drag_source);
 
 	struct wlr_seat_client *client, *tmp;
 	wl_list_for_each_safe(client, tmp, &seat->clients, link) {

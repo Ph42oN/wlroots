@@ -29,6 +29,9 @@ struct wlr_client_data_source *client_data_source_from_resource(
 	struct wl_resource *resource);
 void data_source_notify_finish(struct wlr_data_source *source);
 
+/** Ends the drag's grabs and focus, and destroys it. */
+void drag_destroy(struct wlr_drag *drag);
+
 struct wlr_seat_client *seat_client_from_data_device_resource(
 	struct wl_resource *resource);
 /**
