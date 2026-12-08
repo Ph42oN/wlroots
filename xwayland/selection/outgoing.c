@@ -418,6 +418,12 @@ void xwm_handle_selection_request(struct wlr_xwm *xwm,
 		return;
 	}
 
+	if (!xwm->seat) {
+		wlr_log(WLR_DEBUG, "denying read access to selection %u: "
+			"no seat assigned to xwayland", selection->atom);
+		goto fail_notify_requestor;
+	}
+
 	bool dnd_allowed = selection == &xwm->dnd_selection
 		&& (xwm->drag_focus != NULL || xwm->drop_focus != NULL);
 
