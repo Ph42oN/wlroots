@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -109,6 +110,10 @@ static int write_selection_property_to_wl_client(int fd, uint32_t mask,
 
 	ssize_t len = write(fd, property + transfer->property_start, remainder);
 	if (len == -1) {
+		if (errno == EAGAIN || errno == EINTR) {
+			return 1;
+		}
+
 		wlr_log_errno(WLR_ERROR, "write error to target fd %d", fd);
 		xwm_selection_transfer_destroy(transfer);
 		return 0;
