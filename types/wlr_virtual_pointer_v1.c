@@ -1,5 +1,7 @@
 #include <assert.h>
+#include <inttypes.h>
 #include <stdlib.h>
+#include <wayland-server-protocol.h>
 #include <wlr/interfaces/wlr_pointer.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
@@ -62,6 +64,14 @@ static void virtual_pointer_motion_absolute(struct wl_client *client,
 static void virtual_pointer_button(struct wl_client *client,
 		struct wl_resource *resource, uint32_t time, uint32_t button,
 		uint32_t state) {
+	if (!wl_pointer_button_state_is_valid(state, 1)) {
+		wl_resource_post_error(wl_client_get_object(client, 1),
+			WL_DISPLAY_ERROR_INVALID_METHOD,
+			"Invalid button state %"PRIu32" for zwlr_virtual_pointer_v1#%"PRIu32,
+			state, wl_resource_get_id(resource));
+		return;
+	}
+
 	struct wlr_virtual_pointer_v1 *pointer =
 		virtual_pointer_from_resource(resource);
 	if (pointer == NULL) {
@@ -71,7 +81,7 @@ static void virtual_pointer_button(struct wl_client *client,
 		.pointer = &pointer->pointer,
 		.time_msec = time,
 		.button = button,
-		.state = state ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED,
+		.state = state,
 	};
 	wlr_pointer_notify_button(&pointer->pointer, &event);
 }
