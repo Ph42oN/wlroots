@@ -21,7 +21,13 @@ bool output_cursor_set_texture(struct wlr_output_cursor *cursor,
 	struct wlr_texture *texture, bool own_texture, const struct wlr_fbox *src_box,
 	double dst_width, double dst_height, enum wl_output_transform transform,
 	double hotspot_x, double hotspot_y, struct wlr_drm_syncobj_timeline *wait_timeline,
-	uint64_t wait_point);
+	uint64_t wait_point, struct wlr_buffer *immutable_source);
+/**
+ * Like wlr_output_cursor_set_buffer(), for a buffer whose contents never
+ * change, such as an XCursor image. Its rendered cursor images are cached.
+ */
+bool output_cursor_set_immutable_buffer(struct wlr_output_cursor *cursor,
+	struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y);
 bool output_cursor_refresh_color_transform(struct wlr_output_cursor *cursor,
 	const struct wlr_output_image_description *img_desc);
 

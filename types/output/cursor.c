@@ -207,6 +207,240 @@ static void output_cursor_to_hardware_buffer_coords(const struct wlr_output_curs
 		width, height);
 }
 
+/**
+ * Cache of rendered hardware cursor images, per output.
+ *
+ * Rendering a cursor image costs a render pass, and on some drivers a wait
+ * for it. Clients switch between a few cursor shapes all the time (arrow,
+ * text, hand), so the images of the last few immutable sources (XCursor
+ * images) are kept, each in a cursor plane buffer of its own, and shown again
+ * without rendering.
+ *
+ * Lifetime and locks: the cache owns each entry's buffer and drops it when the
+ * entry is destroyed; it holds no lock of its own. Whoever shows the buffer
+ * locks it: output->cursor_front_buffer, the backend while the plane scans it
+ * out or a flip is pending, a capture reading it. An entry's buffer is only
+ * rendered into while nobody holds a lock (n_locks == 0), so a buffer that is
+ * or may still be on screen is never overwritten.
+ *
+ * The buffers are allocated with the allocator, size and format of
+ * output->cursor_swapchain; the cache is emptied whenever that swapchain is
+ * created again and when its allocator is destroyed.
+ */
+#define OUTPUT_CURSOR_CACHE_SIZE 8
+
+struct output_cursor_cache {
+	struct wlr_addon addon;
+	struct wlr_output *output;
+	struct wlr_allocator *allocator; // of the cached buffers, NULL if empty
+	struct wl_listener allocator_destroy;
+	struct wl_list entries; // output_cursor_cache_entry.link, most recent first
+	size_t len;
+};
+
+struct output_cursor_cache_entry {
+	struct output_cursor_cache *cache;
+	struct wl_list link;
+	struct wlr_buffer *buffer; // owned, see above
+
+	// What buffer holds, NULL if it holds no usable image
+	struct wlr_buffer *source;
+	struct wl_listener source_destroy;
+	struct wlr_fbox src_box;
+	int dst_width, dst_height;
+	enum wl_output_transform transform, output_transform;
+	float scale;
+	struct wlr_color_transform *color_transform; // referenced
+};
+
+static void cursor_cache_entry_forget_image(struct output_cursor_cache_entry *entry) {
+	if (entry->source == NULL) {
+		return;
+	}
+	wl_list_remove(&entry->source_destroy.link);
+	wl_list_init(&entry->source_destroy.link);
+	entry->source = NULL;
+	wlr_color_transform_unref(entry->color_transform);
+	entry->color_transform = NULL;
+}
+
+static void cursor_cache_entry_handle_source_destroy(struct wl_listener *listener,
+		void *data) {
+	struct output_cursor_cache_entry *entry =
+		wl_container_of(listener, entry, source_destroy);
+	// Another buffer may later get the same address.
+	cursor_cache_entry_forget_image(entry);
+}
+
+static void cursor_cache_entry_destroy(struct output_cursor_cache_entry *entry) {
+	cursor_cache_entry_forget_image(entry);
+	wl_list_remove(&entry->link);
+	entry->cache->len--;
+	// Stays alive while it is still shown.
+	wlr_buffer_drop(entry->buffer);
+	free(entry);
+}
+
+static void cursor_cache_clear(struct output_cursor_cache *cache) {
+	struct output_cursor_cache_entry *entry, *tmp;
+	wl_list_for_each_safe(entry, tmp, &cache->entries, link) {
+		cursor_cache_entry_destroy(entry);
+	}
+	if (cache->allocator != NULL) {
+		wl_list_remove(&cache->allocator_destroy.link);
+		cache->allocator = NULL;
+	}
+}
+
+static void cursor_cache_handle_allocator_destroy(struct wl_listener *listener,
+		void *data) {
+	struct output_cursor_cache *cache =
+		wl_container_of(listener, cache, allocator_destroy);
+	cursor_cache_clear(cache);
+}
+
+static void cursor_cache_addon_destroy(struct wlr_addon *addon) {
+	struct output_cursor_cache *cache = wl_container_of(addon, cache, addon);
+	cursor_cache_clear(cache);
+	wlr_addon_finish(&cache->addon);
+	free(cache);
+}
+
+static const struct wlr_addon_interface cursor_cache_addon_impl = {
+	.name = "wlr_output_cursor_cache",
+	.destroy = cursor_cache_addon_destroy,
+};
+
+static struct output_cursor_cache *cursor_cache_find(struct wlr_output *output) {
+	struct wlr_addon *addon =
+		wlr_addon_find(&output->addons, output, &cursor_cache_addon_impl);
+	if (addon == NULL) {
+		return NULL;
+	}
+	struct output_cursor_cache *cache = wl_container_of(addon, cache, addon);
+	return cache;
+}
+
+static struct output_cursor_cache *cursor_cache_get(struct wlr_output *output) {
+	struct output_cursor_cache *cache = cursor_cache_find(output);
+	if (cache != NULL) {
+		return cache;
+	}
+	cache = calloc(1, sizeof(*cache));
+	if (cache == NULL) {
+		return NULL;
+	}
+	cache->output = output;
+	wl_list_init(&cache->entries);
+	wlr_addon_init(&cache->addon, &output->addons, output, &cursor_cache_addon_impl);
+	return cache;
+}
+
+static bool cursor_cache_entry_matches(const struct output_cursor_cache_entry *entry,
+		const struct wlr_output_cursor *cursor) {
+	const struct wlr_output *output = cursor->output;
+	return entry->source != NULL &&
+		entry->source == cursor->immutable_source &&
+		wlr_fbox_equal(&entry->src_box, &cursor->src_box) &&
+		entry->dst_width == (int)cursor->width &&
+		entry->dst_height == (int)cursor->height &&
+		entry->transform == cursor->transform &&
+		entry->output_transform == output->transform &&
+		entry->scale == output->scale &&
+		entry->color_transform == cursor->color_transform;
+}
+
+static void cursor_cache_entry_set_image(struct output_cursor_cache_entry *entry,
+		struct wlr_output_cursor *cursor) {
+	cursor_cache_entry_forget_image(entry);
+	entry->source = cursor->immutable_source;
+	entry->source_destroy.notify = cursor_cache_entry_handle_source_destroy;
+	wl_signal_add(&entry->source->events.destroy, &entry->source_destroy);
+	entry->src_box = cursor->src_box;
+	entry->dst_width = cursor->width;
+	entry->dst_height = cursor->height;
+	entry->transform = cursor->transform;
+	entry->output_transform = cursor->output->transform;
+	entry->scale = cursor->output->scale;
+	// Holding a reference keeps another transform from getting its address.
+	entry->color_transform = cursor->color_transform != NULL ?
+		wlr_color_transform_ref(cursor->color_transform) : NULL;
+}
+
+/**
+ * Returns the entry holding the cursor's current image, or NULL.
+ */
+static struct output_cursor_cache_entry *cursor_cache_lookup(
+		struct output_cursor_cache *cache, struct wlr_output_cursor *cursor) {
+	struct output_cursor_cache_entry *entry;
+	wl_list_for_each(entry, &cache->entries, link) {
+		if (cursor_cache_entry_matches(entry, cursor)) {
+			wl_list_remove(&entry->link);
+			wl_list_insert(&cache->entries, &entry->link);
+			return entry;
+		}
+	}
+	return NULL;
+}
+
+/**
+ * Returns an entry whose buffer nobody holds, to render a new image into, or
+ * NULL. Prefers an entry without an image, then a new one, then the least
+ * recently used.
+ */
+static struct output_cursor_cache_entry *cursor_cache_take(
+		struct output_cursor_cache *cache, struct wlr_swapchain *swapchain) {
+	if (cache->allocator != swapchain->allocator) {
+		cursor_cache_clear(cache);
+		if (swapchain->allocator == NULL) {
+			return NULL;
+		}
+		cache->allocator = swapchain->allocator;
+		cache->allocator_destroy.notify = cursor_cache_handle_allocator_destroy;
+		wl_signal_add(&cache->allocator->events.destroy, &cache->allocator_destroy);
+	}
+
+	struct output_cursor_cache_entry *entry, *free_entry = NULL;
+	wl_list_for_each_reverse(entry, &cache->entries, link) {
+		if (entry->buffer->n_locks > 0) {
+			continue;
+		}
+		if (entry->source == NULL) {
+			free_entry = entry;
+			break;
+		}
+		if (free_entry == NULL) {
+			free_entry = entry;
+		}
+	}
+
+	if ((free_entry == NULL || free_entry->source != NULL) &&
+			cache->len < OUTPUT_CURSOR_CACHE_SIZE) {
+		struct wlr_buffer *buffer = wlr_allocator_create_buffer(cache->allocator,
+			swapchain->width, swapchain->height, &swapchain->format);
+		if (buffer != NULL) {
+			entry = calloc(1, sizeof(*entry));
+			if (entry == NULL) {
+				wlr_buffer_drop(buffer);
+			} else {
+				entry->cache = cache;
+				entry->buffer = buffer;
+				wl_list_init(&entry->source_destroy.link);
+				wl_list_insert(&cache->entries, &entry->link);
+				cache->len++;
+				return entry;
+			}
+		}
+	}
+
+	if (free_entry != NULL) {
+		cursor_cache_entry_forget_image(free_entry);
+		wl_list_remove(&free_entry->link);
+		wl_list_insert(&cache->entries, &free_entry->link);
+	}
+	return free_entry;
+}
+
 static struct wlr_buffer *render_cursor_buffer(struct wlr_output_cursor *cursor) {
 	struct wlr_output *output = cursor->output;
 
@@ -255,6 +489,12 @@ static struct wlr_buffer *render_cursor_buffer(struct wlr_output_cursor *cursor)
 	if (output->cursor_swapchain == NULL ||
 			output->cursor_swapchain->width != width ||
 			output->cursor_swapchain->height != height) {
+		struct output_cursor_cache *cache = cursor_cache_find(output);
+		if (cache != NULL) {
+			// Size or format may change.
+			cursor_cache_clear(cache);
+		}
+
 		struct wlr_drm_format format = {0};
 		if (!output_pick_cursor_format(output, &format)) {
 			wlr_log(WLR_DEBUG, "Failed to pick cursor format");
@@ -271,7 +511,21 @@ static struct wlr_buffer *render_cursor_buffer(struct wlr_output_cursor *cursor)
 		}
 	}
 
-	struct wlr_buffer *buffer = wlr_swapchain_acquire(output->cursor_swapchain);
+	struct output_cursor_cache_entry *entry = NULL;
+	if (cursor->immutable_source != NULL) {
+		struct output_cursor_cache *cache = cursor_cache_get(output);
+		if (cache != NULL) {
+			entry = cursor_cache_lookup(cache, cursor);
+			if (entry != NULL) {
+				return wlr_buffer_lock(entry->buffer);
+			}
+			entry = cursor_cache_take(cache, output->cursor_swapchain);
+		}
+	}
+
+	struct wlr_buffer *buffer = entry != NULL ?
+		wlr_buffer_lock(entry->buffer) :
+		wlr_swapchain_acquire(output->cursor_swapchain);
 	if (buffer == NULL) {
 		return NULL;
 	}
@@ -312,6 +566,9 @@ static struct wlr_buffer *render_cursor_buffer(struct wlr_output_cursor *cursor)
 		return NULL;
 	}
 
+	if (entry != NULL) {
+		cursor_cache_entry_set_image(entry, cursor);
+	}
 	return buffer;
 }
 
@@ -352,8 +609,9 @@ static bool output_cursor_attempt_hardware(struct wlr_output_cursor *cursor) {
 	return ok;
 }
 
-bool wlr_output_cursor_set_buffer(struct wlr_output_cursor *cursor,
-		struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y) {
+static bool output_cursor_set_buffer(struct wlr_output_cursor *cursor,
+		struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y,
+		bool immutable) {
 	struct wlr_renderer *renderer = cursor->output->renderer;
 	assert(renderer != NULL);
 
@@ -380,21 +638,41 @@ bool wlr_output_cursor_set_buffer(struct wlr_output_cursor *cursor,
 
 	return output_cursor_set_texture(cursor, texture, true, &src_box,
 		dst_width, dst_height, WL_OUTPUT_TRANSFORM_NORMAL, dst_hotspot_x, dst_hotspot_y,
-		NULL, 0);
+		NULL, 0, immutable ? buffer : NULL);
+}
+
+bool wlr_output_cursor_set_buffer(struct wlr_output_cursor *cursor,
+		struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y) {
+	return output_cursor_set_buffer(cursor, buffer, hotspot_x, hotspot_y, false);
+}
+
+bool output_cursor_set_immutable_buffer(struct wlr_output_cursor *cursor,
+		struct wlr_buffer *buffer, int32_t hotspot_x, int32_t hotspot_y) {
+	return output_cursor_set_buffer(cursor, buffer, hotspot_x, hotspot_y, true);
+}
+
+static void output_cursor_handle_immutable_source_destroy(
+		struct wl_listener *listener, void *data) {
+	struct wlr_output_cursor *cursor =
+		wl_container_of(listener, cursor, immutable_source_destroy);
+	wl_list_remove(&cursor->immutable_source_destroy.link);
+	wl_list_init(&cursor->immutable_source_destroy.link);
+	cursor->immutable_source = NULL;
 }
 
 static void output_cursor_handle_renderer_destroy(struct wl_listener *listener,
 		void *data) {
 	struct wlr_output_cursor *cursor = wl_container_of(listener, cursor, renderer_destroy);
 	output_cursor_set_texture(cursor, NULL, false, NULL, 0, 0,
-		WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, NULL, 0);
+		WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, NULL, 0, NULL);
 }
 
 bool output_cursor_set_texture(struct wlr_output_cursor *cursor,
 		struct wlr_texture *texture, bool own_texture, const struct wlr_fbox *src_box,
 		double dst_width, double dst_height, enum wl_output_transform transform,
 		double hotspot_x, double hotspot_y,
-		struct wlr_drm_syncobj_timeline *wait_timeline, uint64_t wait_point) {
+		struct wlr_drm_syncobj_timeline *wait_timeline, uint64_t wait_point,
+		struct wlr_buffer *immutable_source) {
 	if (texture == NULL && !cursor->enabled) {
 		// Cursor is still disabled, do nothing
 		return true;
@@ -427,6 +705,17 @@ bool output_cursor_set_texture(struct wlr_output_cursor *cursor,
 	}
 	cursor->texture = texture;
 	cursor->own_texture = own_texture;
+
+	wl_list_remove(&cursor->immutable_source_destroy.link);
+	cursor->immutable_source = texture != NULL ? immutable_source : NULL;
+	if (cursor->immutable_source != NULL) {
+		cursor->immutable_source_destroy.notify =
+			output_cursor_handle_immutable_source_destroy;
+		wl_signal_add(&cursor->immutable_source->events.destroy,
+			&cursor->immutable_source_destroy);
+	} else {
+		wl_list_init(&cursor->immutable_source_destroy.link);
+	}
 
 	wlr_drm_syncobj_timeline_unref(cursor->wait_timeline);
 	if (wait_timeline != NULL) {
@@ -499,6 +788,7 @@ struct wlr_output_cursor *wlr_output_cursor_create(struct wlr_output *output) {
 	wl_list_insert(&output->cursors, &cursor->link);
 	cursor->visible = true; // default position is at (0, 0)
 	wl_list_init(&cursor->renderer_destroy.link);
+	wl_list_init(&cursor->immutable_source_destroy.link);
 	output_cursor_refresh_color_transform(cursor, output->image_description);
 	return cursor;
 }
@@ -514,6 +804,7 @@ void wlr_output_cursor_destroy(struct wlr_output_cursor *cursor) {
 		output_cursor_damage_whole(cursor);
 	}
 	wl_list_remove(&cursor->renderer_destroy.link);
+	wl_list_remove(&cursor->immutable_source_destroy.link);
 	if (cursor->own_texture) {
 		wlr_texture_destroy(cursor->texture);
 	}
