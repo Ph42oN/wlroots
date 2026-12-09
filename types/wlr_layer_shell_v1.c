@@ -353,7 +353,7 @@ static void layer_surface_role_client_commit(struct wlr_surface *wlr_surface) {
 
 	if (wlr_surface_state_has_buffer(&wlr_surface->pending) && !surface->configured) {
 		wlr_surface_reject_pending(wlr_surface, surface->resource,
-			ZWLR_LAYER_SHELL_V1_ERROR_ALREADY_CONSTRUCTED,
+			ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
 			"layer_surface has never been configured");
 		return;
 	}
