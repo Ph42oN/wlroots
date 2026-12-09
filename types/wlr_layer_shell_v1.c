@@ -268,9 +268,8 @@ static void layer_surface_set_layer(struct wl_client *client,
 	}
 	uint32_t version = wl_resource_get_version(surface->resource);
 	if (!zwlr_layer_shell_v1_layer_is_valid(layer, version)) {
-		// XXX: this sends a zwlr_layer_shell_v1 error to a zwlr_layer_surface_v1 object
 		wl_resource_post_error(surface->resource,
-				ZWLR_LAYER_SHELL_V1_ERROR_INVALID_LAYER,
+				ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
 				"Invalid layer %" PRIu32, layer);
 		return;
 	}
