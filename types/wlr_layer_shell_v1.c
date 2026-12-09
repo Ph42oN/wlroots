@@ -249,7 +249,9 @@ static void layer_surface_handle_get_popup(struct wl_client *client,
 		return;
 	}
 	if (popup->parent != NULL) {
-		wl_resource_post_error(layer_resource, -1, "xdg_popup already has a parent");
+		wl_resource_post_error(layer_resource,
+			ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
+			"xdg_popup already has a parent");
 		return;
 	}
 	popup->parent = parent->surface;
