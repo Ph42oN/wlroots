@@ -1,5 +1,7 @@
 #include <assert.h>
+#include <inttypes.h>
 #include <stdlib.h>
+#include <wayland-server-protocol.h>
 #include <wlr/types/wlr_content_type_v1.h>
 #include <wlr/types/wlr_compositor.h>
 
@@ -45,6 +47,17 @@ static void content_type_surface_handle_set_content_type(struct wl_client *clien
 	if (content_type_surface == NULL) {
 		return;
 	}
+
+	uint32_t version = wl_resource_get_version(resource);
+	if (!wp_content_type_v1_type_is_valid(type, version)) {
+		// No protocol error is defined: treat as a malformed request
+		wl_resource_post_error(wl_client_get_object(client, 1),
+			WL_DISPLAY_ERROR_INVALID_METHOD,
+			"Invalid content type %"PRIu32" for wp_content_type_v1#%"PRIu32,
+			type, wl_resource_get_id(resource));
+		return;
+	}
+
 	content_type_surface->pending = type;
 }
 
