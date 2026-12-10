@@ -123,6 +123,11 @@ static void handle_session_active(struct wl_listener *listener, void *data) {
 		return;
 	}
 
+	// Disabling CRTCs fails while the session is inactive, so the CRTCs we
+	// recorded for the connectors destroyed above may be stale. Re-read them
+	// from the kernel, otherwise later commits mix our view with the kernel's
+	// and get rejected.
+	refresh_drm_connector_crtcs(drm);
 	scan_drm_connectors(drm, NULL);
 }
 

@@ -1558,6 +1558,32 @@ static struct wlr_drm_crtc *connector_get_current_crtc(
 	return NULL;
 }
 
+void refresh_drm_connector_crtcs(struct wlr_drm_backend *drm) {
+	struct wlr_drm_connector *conn;
+	wl_list_for_each(conn, &drm->connectors, link) {
+		if (conn->lease) {
+			continue;
+		}
+
+		drmModeConnector *drm_conn = drmModeGetConnector(drm->fd, conn->id);
+		if (!drm_conn) {
+			wlr_drm_conn_log_errno(conn, WLR_ERROR, "Failed to get DRM connector");
+			continue;
+		}
+		struct wlr_drm_crtc *crtc = connector_get_current_crtc(conn, drm_conn);
+		drmModeFreeConnector(drm_conn);
+
+		if (crtc != conn->crtc) {
+			char old_crtc_str[16], new_crtc_str[16];
+			format_nullable_crtc(old_crtc_str, sizeof(old_crtc_str), conn->crtc);
+			format_nullable_crtc(new_crtc_str, sizeof(new_crtc_str), crtc);
+			wlr_drm_conn_log(conn, WLR_INFO, "Resyncing CRTC with kernel: %s → %s",
+				old_crtc_str, new_crtc_str);
+		}
+		conn->crtc = crtc;
+	}
+}
+
 static struct wlr_drm_connector *create_drm_connector(struct wlr_drm_backend *drm,
 		const drmModeConnector *drm_conn) {
 	struct wlr_drm_connector *wlr_conn = calloc(1, sizeof(*wlr_conn));
