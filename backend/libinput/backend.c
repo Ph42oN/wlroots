@@ -52,18 +52,24 @@ static const struct libinput_interface libinput_impl = {
 	.close_restricted = libinput_close_restricted
 };
 
-static int handle_libinput_readable(int fd, uint32_t mask, void *_backend) {
-	struct wlr_libinput_backend *backend = _backend;
+static bool dispatch_libinput(struct wlr_libinput_backend *backend) {
 	int ret = libinput_dispatch(backend->libinput_context);
 	if (ret != 0) {
 		wlr_log(WLR_ERROR, "Failed to dispatch libinput: %s", strerror(-ret));
-		wlr_backend_destroy(&backend->backend);
-		return 0;
+		return false;
 	}
 	struct libinput_event *event;
 	while ((event = libinput_get_event(backend->libinput_context))) {
 		handle_libinput_event(backend, event);
 		libinput_event_destroy(event);
+	}
+	return true;
+}
+
+static int handle_libinput_readable(int fd, uint32_t mask, void *_backend) {
+	struct wlr_libinput_backend *backend = _backend;
+	if (!dispatch_libinput(backend)) {
+		wlr_backend_destroy(&backend->backend);
 	}
 	return 0;
 }
@@ -103,15 +109,16 @@ static bool backend_start(struct wlr_backend *wlr_backend) {
 	libinput_log_set_handler(backend->libinput_context, log_libinput);
 	libinput_log_set_priority(backend->libinput_context, LIBINPUT_LOG_PRIORITY_ERROR);
 
-	int libinput_fd = libinput_get_fd(backend->libinput_context);
-
-	handle_libinput_readable(libinput_fd, WL_EVENT_READABLE, backend);
+	if (!dispatch_libinput(backend)) {
+		return false;
+	}
 	if (!env_parse_bool("WLR_LIBINPUT_NO_DEVICES") && wl_list_empty(&backend->devices)) {
 		wlr_log(WLR_ERROR, "libinput initialization failed, no input devices");
 		wlr_log(WLR_ERROR, "Set WLR_LIBINPUT_NO_DEVICES=1 to suppress this check");
 		return false;
 	}
 
+	int libinput_fd = libinput_get_fd(backend->libinput_context);
 	if (backend->input_event) {
 		wl_event_source_remove(backend->input_event);
 	}

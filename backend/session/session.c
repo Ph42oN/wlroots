@@ -500,6 +500,7 @@ ssize_t wlr_session_find_gpus(struct wlr_session *session,
 		while (!handler.added) {
 			int ret = wl_event_loop_dispatch(session->event_loop, (int)timeout);
 			if (ret < 0) {
+				wl_list_remove(&handler.listener.link);
 				wlr_log_errno(WLR_ERROR, "Failed to wait for KMS device: "
 					"wl_event_loop_dispatch failed");
 				return -1;
