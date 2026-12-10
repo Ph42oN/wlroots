@@ -129,7 +129,7 @@ static void drag_icon_destroy(struct wlr_drag_icon *icon) {
 	free(icon);
 }
 
-static void drag_destroy(struct wlr_drag *drag) {
+void drag_destroy(struct wlr_drag *drag) {
 	if (drag->cancelling) {
 		return;
 	}
