@@ -291,6 +291,11 @@ static void xdg_popup_handle_grab(struct wl_client *client,
 		return;
 	}
 
+	if (popup->seat) {
+		// A popup can only be part of one grab: keep the first one.
+		return;
+	}
+
 	struct wlr_xdg_popup_grab *popup_grab = get_xdg_shell_popup_grab_from_seat(
 		popup->base->client->shell, seat_client->seat);
 
