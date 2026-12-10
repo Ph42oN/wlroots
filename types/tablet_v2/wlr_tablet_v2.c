@@ -27,6 +27,24 @@ static void tablet_seat_destroy(struct wlr_tablet_seat_v2 *seat) {
 		tablet_seat_client_v2_destroy(client->resource);
 	}
 
+	struct wlr_tablet_v2_tablet *tablet, *tablet_tmp;
+	wl_list_for_each_safe(tablet, tablet_tmp, &seat->tablets, link) {
+		wl_list_remove(&tablet->link);
+		wl_list_init(&tablet->link);
+	}
+
+	struct wlr_tablet_v2_tablet_tool *tool, *tool_tmp;
+	wl_list_for_each_safe(tool, tool_tmp, &seat->tools, link) {
+		wl_list_remove(&tool->link);
+		wl_list_init(&tool->link);
+	}
+
+	struct wlr_tablet_v2_tablet_pad *pad, *pad_tmp;
+	wl_list_for_each_safe(pad, pad_tmp, &seat->pads, link) {
+		wl_list_remove(&pad->link);
+		wl_list_init(&pad->link);
+	}
+
 	wl_list_remove(&seat->link);
 	wl_list_remove(&seat->seat_destroy.link);
 	free(seat);
