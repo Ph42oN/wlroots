@@ -16,7 +16,7 @@ static void scene_xdg_surface_handle_tree_destroy(struct wl_listener *listener,
 		void *data) {
 	struct wlr_scene_xdg_surface *scene_xdg_surface =
 		wl_container_of(listener, scene_xdg_surface, tree_destroy);
-	// tree and surface_node will be cleaned up by scene_node_finish
+	// tree and surface_tree will be cleaned up by wlr_scene_node_destroy
 	wl_list_remove(&scene_xdg_surface->tree_destroy.link);
 	wl_list_remove(&scene_xdg_surface->xdg_surface_destroy.link);
 	wl_list_remove(&scene_xdg_surface->xdg_surface_commit.link);

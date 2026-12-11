@@ -7,7 +7,7 @@ static void scene_layer_surface_handle_tree_destroy(
 		struct wl_listener *listener, void *data) {
 	struct wlr_scene_layer_surface_v1 *scene_layer_surface =
 		wl_container_of(listener, scene_layer_surface, tree_destroy);
-	// tree and surface_node will be cleaned up by scene_node_finish
+	// tree and surface_tree will be cleaned up by wlr_scene_node_destroy
 	wl_list_remove(&scene_layer_surface->tree_destroy.link);
 	wl_list_remove(&scene_layer_surface->layer_surface_destroy.link);
 	free(scene_layer_surface);
@@ -103,6 +103,17 @@ void wlr_scene_layer_surface_v1_configure(
 		box.y = bounds.y + bounds.height - box.height - state->margin.bottom;
 	} else {
 		box.y = bounds.y + bounds.height/2 - box.height/2;
+	}
+
+	// The margins and the desired size are client controlled, so the
+	// resulting box may not fit in the bounds. wlr_layer_surface_v1_configure
+	// takes unsigned sizes, so clamp to keep a negative size from wrapping
+	// around into a huge one.
+	if (box.width < 0) {
+		box.width = 0;
+	}
+	if (box.height < 0) {
+		box.height = 0;
 	}
 
 	wlr_scene_node_set_position(&scene_layer_surface->tree->node, box.x, box.y);

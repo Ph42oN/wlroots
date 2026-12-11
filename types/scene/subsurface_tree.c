@@ -38,7 +38,7 @@ struct wlr_scene_subsurface_tree {
 static void subsurface_tree_addon_destroy(struct wlr_addon *addon) {
 	struct wlr_scene_subsurface_tree *subsurface_tree =
 		wl_container_of(addon, subsurface_tree, scene_addon);
-	// tree and scene_surface will be cleaned up by scene_node_finish
+	// tree and surface_tree will be cleaned up by wlr_scene_node_destroy
 	if (subsurface_tree->parent) {
 		wlr_addon_finish(&subsurface_tree->surface_addon);
 		wl_list_remove(&subsurface_tree->subsurface_destroy.link);

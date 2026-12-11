@@ -11,7 +11,7 @@
 void array_remove_at(struct wl_array *arr, size_t offset, size_t size);
 
 /**
- * Grow or shrink the array to fit the specifized size.
+ * Grow or shrink the array to fit the specified size.
  */
 bool array_realloc(struct wl_array *arr, size_t size);
 
