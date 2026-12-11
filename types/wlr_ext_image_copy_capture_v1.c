@@ -16,6 +16,7 @@ struct wlr_ext_image_copy_capture_cursor_session_v1 {
 	struct wlr_ext_image_capture_source_v1_cursor *source;
 	struct wlr_ext_image_copy_capture_manager_v1 *manager;
 	bool capture_session_created;
+	bool initialized;
 
 	struct {
 		bool entered;
@@ -555,18 +556,20 @@ static void cursor_session_update(
 	if (cursor_source->entered && !cursor_session->prev.entered) {
 		ext_image_copy_capture_cursor_session_v1_send_enter(cursor_session->resource);
 	}
-	if (!cursor_source->entered && cursor_session->prev.entered) {
+	if (!cursor_source->entered && (cursor_session->prev.entered || !cursor_session->initialized)) {
 		ext_image_copy_capture_cursor_session_v1_send_leave(cursor_session->resource);
 	}
 
-	if (cursor_source->x != cursor_session->prev.x ||
-			cursor_source->y != cursor_session->prev.y) {
+	if (cursor_source->entered &&
+		(cursor_source->x != cursor_session->prev.x ||
+			cursor_source->y != cursor_session->prev.y)) {
 		ext_image_copy_capture_cursor_session_v1_send_position(cursor_session->resource,
 			cursor_source->x, cursor_source->y);
 	}
 
-	if (cursor_source->hotspot.x != cursor_session->prev.hotspot.x ||
-			cursor_source->hotspot.y != cursor_session->prev.hotspot.y) {
+	if (cursor_source->entered &&
+		(cursor_source->hotspot.x != cursor_session->prev.hotspot.x ||
+			cursor_source->hotspot.y != cursor_session->prev.hotspot.y)) {
 		ext_image_copy_capture_cursor_session_v1_send_hotspot(cursor_session->resource,
 			cursor_source->hotspot.x, cursor_source->hotspot.y);
 	}
@@ -576,6 +579,7 @@ static void cursor_session_update(
 	cursor_session->prev.y = cursor_source->y;
 	cursor_session->prev.hotspot.x = cursor_source->hotspot.x;
 	cursor_session->prev.hotspot.y = cursor_source->hotspot.y;
+	cursor_session->initialized = true;
 }
 
 static void cursor_session_handle_source_update(struct wl_listener *listener,
