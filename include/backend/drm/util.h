@@ -2,10 +2,15 @@
 #define BACKEND_DRM_UTIL_H
 
 #include <stdint.h>
+#include <wlr/util/log.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 
 struct wlr_drm_connector;
+
+// Log the current kernel properties of a connector and its CRTC and planes.
+void drm_connector_print_debug_info(struct wlr_drm_connector *conn,
+	enum wlr_log_importance log_level);
 
 // Calculates a more accurate refresh rate (mHz) than what mode itself provides
 int32_t calculate_refresh_rate(const drmModeModeInfo *mode);

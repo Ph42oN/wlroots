@@ -1,4 +1,6 @@
 #include <assert.h>
+#include <errno.h>
+#include <inttypes.h>
 #include <drm_fourcc.h>
 #include <drm_mode.h>
 #include <drm.h>
@@ -292,4 +294,54 @@ void generate_cvt_mode(drmModeModeInfo *mode, int hdisplay, int vdisplay,
 		.flags = DRM_MODE_FLAG_NHSYNC | DRM_MODE_FLAG_PVSYNC,
 	};
 	snprintf(mode->name, sizeof(mode->name), "%dx%d", hdisplay, vdisplay);
+}
+
+static void print_drm_object_props(int fd, uint32_t id, uint32_t type,
+		const char *name, enum wlr_log_importance log_level) {
+	wlr_log(log_level, "%s %"PRIu32" (current kernel properties):", name, id);
+	drmModeObjectProperties *props = drmModeObjectGetProperties(fd, id, type);
+	if (props == NULL) {
+		wlr_log_errno(log_level, "Failed to get DRM object properties");
+		return;
+	}
+
+	for (uint32_t i = 0; i < props->count_props; i++) {
+		drmModePropertyRes *prop = drmModeGetProperty(fd, props->props[i]);
+		if (prop == NULL) {
+			wlr_log_errno(log_level, "Failed to get DRM property %"PRIu32,
+				props->props[i]);
+			continue;
+		}
+		wlr_log(log_level, "\t%s (%"PRIu32"): %"PRIu64,
+			prop->name, prop->prop_id, props->prop_values[i]);
+		drmModeFreeProperty(prop);
+	}
+
+	drmModeFreeObjectProperties(props);
+}
+
+void drm_connector_print_debug_info(struct wlr_drm_connector *conn,
+		enum wlr_log_importance log_level) {
+	if (wlr_log_get_verbosity() < log_level) {
+		return;
+	}
+
+	int saved_errno = errno;
+	int fd = conn->backend->fd;
+	wlr_drm_conn_log(conn, log_level, "DRM objects for GPU %s:", conn->backend->name);
+	print_drm_object_props(fd, conn->id, DRM_MODE_OBJECT_CONNECTOR,
+		"Connector", log_level);
+	struct wlr_drm_crtc *crtc = conn->crtc;
+	if (crtc != NULL) {
+		print_drm_object_props(fd, crtc->id, DRM_MODE_OBJECT_CRTC, "CRTC", log_level);
+		if (crtc->primary != NULL) {
+			print_drm_object_props(fd, crtc->primary->id, DRM_MODE_OBJECT_PLANE,
+				"Primary plane", log_level);
+		}
+		if (crtc->cursor != NULL) {
+			print_drm_object_props(fd, crtc->cursor->id, DRM_MODE_OBJECT_PLANE,
+				"Cursor plane", log_level);
+		}
+	}
+	errno = saved_errno;
 }

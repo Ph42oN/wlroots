@@ -10,6 +10,7 @@
 #include "backend/drm/drm.h"
 #include "backend/drm/fb.h"
 #include "backend/drm/iface.h"
+#include "backend/drm/util.h"
 #include "config.h"
 #include "types/wlr_output.h"
 
@@ -463,8 +464,11 @@ static bool commit(struct wlr_drm_backend *drm,
 
 	ok = drmModeAtomicCommit(drm->fd, req, flags, page_flip) == 0;
 	if (!ok) {
-		wlr_log_errno(test_only ? WLR_DEBUG : WLR_ERROR,
-			"Atomic commit failed");
+		enum wlr_log_importance log_level = test_only ? WLR_DEBUG : WLR_ERROR;
+		wlr_log_errno(log_level, "Atomic commit failed");
+		for (size_t i = 0; i < state->connectors_len; i++) {
+			drm_connector_print_debug_info(state->connectors[i].connector, log_level);
+		}
 	}
 
 out:
