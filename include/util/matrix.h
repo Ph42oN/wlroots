@@ -36,6 +36,11 @@ void wlr_matrix_project_box(float mat[static 9], const struct wlr_box *box,
 void matrix_projection(float mat[static 9], int width, int height);
 
 /**
+ * Compute the determinant of a matrix.
+ */
+float matrix_determinant(const float m[static 9]);
+
+/**
  * Compute the inverse of a matrix.
  *
  * The matrix needs to be inversible.
