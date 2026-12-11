@@ -85,7 +85,17 @@ struct wlr_output_configuration_v1 {
 	struct wl_resource *resource; // can be NULL if destroyed early
 };
 
+enum wlr_output_configuration_head_v1_state_field {
+	WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_MODE = 1 << 0,
+	WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_POSITION = 1 << 1,
+	WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_TRANSFORM = 1 << 2,
+	WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_SCALE = 1 << 3,
+	WLR_OUTPUT_CONFIGURATION_HEAD_V1_STATE_ADAPTIVE_SYNC = 1 << 4,
+};
+
 struct wlr_output_configuration_head_v1 {
+	// Properties explicitly set by the client, even if unchanged.
+	uint32_t committed; // enum wlr_output_configuration_head_v1_state_field
 	struct wlr_output_head_v1_state state;
 	struct wlr_output_configuration_v1 *config;
 	struct wl_list link; // wlr_output_configuration_v1.heads
