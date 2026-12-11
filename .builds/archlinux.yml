@@ -15,6 +15,7 @@ packages:
   - xcb-util-image
   - xcb-util-renderutil
   - xcb-util-wm
+  - xcb-util-xrm
   - xorg-xwayland
   - seatd
   - vulkan-icd-loader

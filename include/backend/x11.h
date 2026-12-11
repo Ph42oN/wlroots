@@ -64,6 +64,7 @@ struct wlr_x11_backend {
 	struct wlr_backend backend;
 	struct wl_event_loop *event_loop;
 	bool started;
+	float scale;
 
 	xcb_connection_t *xcb;
 	xcb_screen_t *screen;

@@ -17,6 +17,7 @@ packages:
   - xcb-util-image-dev
   - xcb-util-renderutil-dev
   - xcb-util-wm-dev
+  - xcb-util-xrm-dev
   - xwayland-dev
   - libseat-dev
   - hwdata-dev

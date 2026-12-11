@@ -1,6 +1,8 @@
 #include <assert.h>
 #include <fcntl.h>
+#include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +22,7 @@
 #include <xcb/xcb_renderutil.h>
 #include <xcb/xfixes.h>
 #include <xcb/xinput.h>
+#include <xcb/xcb_xrm.h>
 
 #include <wlr/backend/interface.h>
 #include <wlr/backend/x11.h>
@@ -56,6 +59,45 @@ struct wlr_x11_output *get_x11_output_from_window_id(
 	return NULL;
 }
 
+// Xft uses 96 DPI as the unscaled baseline. Read the root window property
+// rather than local resource files, so that we follow the host's settings.
+static void update_x11_scale(struct wlr_x11_backend *x11) {
+	float scale = 1.0f;
+	xcb_xrm_database_t *database =
+		xcb_xrm_database_from_resource_manager(x11->xcb, x11->screen);
+	if (database != NULL) {
+		char *value = NULL;
+		if (xcb_xrm_resource_get_string(database, "Xft.dpi", "Xft.Dpi",
+				&value) == 0) {
+			char *end;
+			double dpi = strtod(value, &end);
+			while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') {
+				end++;
+			}
+			if (end != value && *end == '\0' && isfinite(dpi) && dpi > 0) {
+				scale = dpi / 96.0;
+			}
+			free(value);
+		}
+		xcb_xrm_database_free(database);
+	}
+
+	if (x11->scale == scale) {
+		return;
+	}
+
+	x11->scale = scale;
+
+	struct wlr_x11_output *output;
+	wl_list_for_each(output, &x11->outputs, link) {
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		wlr_output_state_set_scale(&state, scale);
+		wlr_output_send_request_state(&output->wlr_output, &state);
+		wlr_output_state_finish(&state);
+	}
+}
+
 static void handle_x11_error(struct wlr_x11_backend *x11, xcb_value_error_t *ev);
 static void handle_x11_unknown_event(struct wlr_x11_backend *x11,
 	xcb_generic_event_t *ev);
@@ -63,6 +105,14 @@ static void handle_x11_unknown_event(struct wlr_x11_backend *x11,
 static void handle_x11_event(struct wlr_x11_backend *x11,
 		xcb_generic_event_t *event) {
 	switch (event->response_type & XCB_EVENT_RESPONSE_TYPE_MASK) {
+	case XCB_PROPERTY_NOTIFY: {
+		xcb_property_notify_event_t *ev = (xcb_property_notify_event_t *)event;
+		if (ev->window == x11->screen->root &&
+				ev->atom == XCB_ATOM_RESOURCE_MANAGER) {
+			update_x11_scale(x11);
+		}
+		break;
+	}
 	case XCB_EXPOSE: {
 		xcb_expose_event_t *ev = (xcb_expose_event_t *)event;
 		struct wlr_x11_output *output =
@@ -587,6 +637,11 @@ struct wlr_backend *wlr_x11_backend_create(struct wl_event_loop *loop,
 		wlr_log(WLR_ERROR, "Failed to get X11 screen");
 		goto error_event;
 	}
+
+	uint32_t root_event_mask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+	xcb_change_window_attributes(x11->xcb, x11->screen->root,
+		XCB_CW_EVENT_MASK, &root_event_mask);
+	update_x11_scale(x11);
 
 	x11->depth = get_depth(x11->screen, 24);
 	if (!x11->depth) {
