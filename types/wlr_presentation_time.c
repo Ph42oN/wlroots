@@ -6,6 +6,7 @@
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/util/addon.h>
 #include "presentation-time-protocol.h"
+#include "types/wlr_presentation_time.h"
 
 #define PRESENTATION_VERSION 2
 
@@ -308,10 +309,8 @@ static void feedback_handle_output_destroy(struct wl_listener *listener,
 	wlr_presentation_feedback_destroy(feedback);
 }
 
-static void presentation_surface_queued_on_output(struct wlr_surface *surface,
+void presentation_feedback_set_output(struct wlr_presentation_feedback *feedback,
 		struct wlr_output *output, bool zero_copy) {
-	struct wlr_presentation_feedback *feedback =
-		wlr_presentation_surface_sampled(surface);
 	if (feedback == NULL) {
 		return;
 	}
@@ -330,10 +329,10 @@ static void presentation_surface_queued_on_output(struct wlr_surface *surface,
 
 void wlr_presentation_surface_textured_on_output(struct wlr_surface *surface,
 		struct wlr_output *output) {
-	return presentation_surface_queued_on_output(surface, output, false);
+	presentation_feedback_set_output(wlr_presentation_surface_sampled(surface), output, false);
 }
 
 void wlr_presentation_surface_scanned_out_on_output(struct wlr_surface *surface,
 		struct wlr_output *output) {
-	return presentation_surface_queued_on_output(surface, output, true);
+	presentation_feedback_set_output(wlr_presentation_surface_sampled(surface), output, true);
 }

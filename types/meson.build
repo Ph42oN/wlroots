@@ -15,6 +15,7 @@ wlr_files += files(
 	'scene/drag_icon.c',
 	'scene/subsurface_tree.c',
 	'scene/surface.c',
+	'scene/freeze.c',
 	'scene/wlr_scene.c',
 	'scene/output_layout.c',
 	'scene/xdg_shell.c',

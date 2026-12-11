@@ -80,7 +80,7 @@ static void scene_node_invalidate_bounding_box(struct wlr_scene_node *node) {
 static bool scene_node_get_bounding_box(struct wlr_scene_node *node,
 		struct wlr_box *box) {
 	*box = (struct wlr_box){0};
-	if (!node->enabled) {
+	if (!node->enabled || node->frozen) {
 		return false;
 	}
 
@@ -191,6 +191,11 @@ void wlr_scene_node_destroy(struct wlr_scene_node *node) {
 	wl_signal_emit_mutable(&node->events.destroy, NULL);
 	wlr_addon_set_finish(&node->addons);
 
+	if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
+		scene_tree_finish_freeze(scene_tree);
+	}
+
 	wlr_scene_node_set_enabled(node, false);
 
 	struct wlr_scene *scene = scene_node_get_root(node);
@@ -222,9 +227,9 @@ void wlr_scene_node_destroy(struct wlr_scene_node *node) {
 			assert(node->parent);
 		}
 
-		struct wlr_scene_node *child, *child_tmp;
-		wl_list_for_each_safe(child, child_tmp,
-				&scene_tree->children, link) {
+		while (!wl_list_empty(&scene_tree->children)) {
+			struct wlr_scene_node *child =
+				wl_container_of(scene_tree->children.next, child, link);
 			wlr_scene_node_destroy(child);
 		}
 	}
@@ -287,7 +292,7 @@ struct wlr_scene_tree *wlr_scene_tree_create(struct wlr_scene_tree *parent) {
 
 static bool _scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
 		scene_node_box_iterator_func_t iterator, void *user_data, int lx, int ly) {
-	if (!node->enabled) {
+	if (!node->enabled || node->frozen) {
 		return false;
 	}
 
@@ -667,7 +672,7 @@ static bool scene_node_update_iterator(struct wlr_scene_node *node,
 
 static void scene_node_visibility(struct wlr_scene_node *node,
 		pixman_region32_t *visible) {
-	if (!node->enabled) {
+	if (!node->enabled || node->frozen) {
 		return;
 	}
 
@@ -685,7 +690,7 @@ static void scene_node_visibility(struct wlr_scene_node *node,
 
 static void scene_node_boundary_region(struct wlr_scene_node *node,
 		int x, int y, pixman_region32_t *visible) {
-	if (!node->enabled) {
+	if (!node->enabled || node->frozen) {
 		return;
 	}
 
@@ -736,7 +741,7 @@ static void scene_node_cleanup_when_disabled(struct wlr_scene_node *node,
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &scene_tree->children, link) {
-			if (!child->enabled) {
+			if (!child->enabled || child->frozen) {
 				continue;
 			}
 
@@ -904,7 +909,16 @@ static void scene_buffer_handle_renderer_destroy(struct wl_listener *listener,
 static void scene_buffer_set_texture(struct wlr_scene_buffer *scene_buffer,
 		struct wlr_texture *texture) {
 	wl_list_remove(&scene_buffer->renderer_destroy.link);
-	wlr_texture_destroy(scene_buffer->texture);
+	if (scene_buffer->shared_texture) {
+		struct scene_buffer_texture *shared_texture = scene_buffer->shared_texture;
+		if (--shared_texture->refs == 0) {
+			wlr_texture_destroy(shared_texture->texture);
+			free(shared_texture);
+		}
+		scene_buffer->shared_texture = NULL;
+	} else {
+		wlr_texture_destroy(scene_buffer->texture);
+	}
 	scene_buffer->texture = texture;
 
 	if (texture != NULL) {
@@ -1269,11 +1283,74 @@ static struct wlr_texture *scene_buffer_get_texture(
 	return texture;
 }
 
+bool scene_buffer_copy(struct wlr_scene_buffer *dst, struct wlr_scene_buffer *src) {
+	if (src->texture && !src->shared_texture) {
+		struct scene_buffer_texture *shared_texture = calloc(1, sizeof(*shared_texture));
+		if (!shared_texture) {
+			return false;
+		}
+		*shared_texture = (struct scene_buffer_texture){
+			.texture = src->texture,
+			.refs = 1,
+		};
+		src->shared_texture = shared_texture;
+	}
+	wlr_scene_buffer_set_buffer_with_options(dst, src->buffer,
+		&(struct wlr_scene_buffer_set_buffer_options){
+			.wait_timeline = src->wait_timeline,
+			.wait_point = src->wait_point,
+		});
+	// Setting a NULL buffer on an empty node skips the wait timeline and point,
+	// so we need to set it again here.
+	scene_buffer_set_wait_timeline(dst, src->wait_timeline, src->wait_point);
+	if (src->texture) {
+		scene_buffer_set_texture(dst, src->texture);
+		dst->shared_texture = src->shared_texture;
+		dst->shared_texture->refs++;
+	}
+	dst->buffer_width = src->buffer_width;
+	dst->buffer_height = src->buffer_height;
+	dst->buffer_is_opaque = src->buffer_is_opaque;
+	dst->is_single_pixel_buffer = src->is_single_pixel_buffer;
+	memcpy(dst->single_pixel_buffer_color, src->single_pixel_buffer_color,
+		sizeof(dst->single_pixel_buffer_color));
+	wlr_scene_buffer_set_dest_size(dst, src->dst_width, src->dst_height);
+	wlr_scene_buffer_set_source_box(dst, &src->src_box);
+	wlr_scene_buffer_set_opaque_region(dst, &src->opaque_region);
+	wlr_scene_buffer_set_transform(dst, src->transform);
+	wlr_scene_buffer_set_opacity(dst, src->opacity);
+	wlr_scene_buffer_set_filter_mode(dst, src->filter_mode);
+	wlr_scene_buffer_set_transfer_function(dst, src->transfer_function);
+	wlr_scene_buffer_set_primaries(dst, src->primaries);
+	wlr_scene_buffer_set_color_encoding(dst, src->color_encoding);
+	wlr_scene_buffer_set_color_range(dst, src->color_range);
+	scene_node_invalidate_bounding_box(&dst->node);
+	return true;
+}
+
 void scene_node_get_size(struct wlr_scene_node *node, int *width, int *height) {
 	struct wlr_box box;
 	scene_node_get_bounding_box(node, &box);
 	*width = box.width;
 	*height = box.height;
+}
+
+void scene_node_set_frozen(struct wlr_scene_node *node, bool frozen) {
+	if (node->frozen == frozen) {
+		return;
+	}
+
+	int x, y;
+	pixman_region32_t visible;
+	pixman_region32_init(&visible);
+	if (wlr_scene_node_coords(node, &x, &y)) {
+		scene_node_visibility(node, &visible);
+	}
+
+	node->frozen = frozen;
+
+	scene_node_invalidate_bounding_box(node);
+	scene_node_update(node, &visible);
 }
 
 void wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled) {
@@ -1392,7 +1469,7 @@ bool wlr_scene_node_coords(struct wlr_scene_node *node,
 	while (true) {
 		lx += node->x;
 		ly += node->y;
-		enabled = enabled && node->enabled;
+		enabled = enabled && node->enabled && !node->frozen;
 		if (node->parent == NULL) {
 			break;
 		}
@@ -1408,7 +1485,7 @@ bool wlr_scene_node_coords(struct wlr_scene_node *node,
 static void scene_node_for_each_scene_buffer(struct wlr_scene_node *node,
 		int lx, int ly, wlr_scene_buffer_iterator_func_t user_iterator,
 		void *user_data) {
-	if (!node->enabled) {
+	if (!node->enabled || node->frozen) {
 		return;
 	}
 
@@ -2720,7 +2797,7 @@ void wlr_scene_timer_finish(struct wlr_scene_timer *timer) {
 
 static void scene_node_send_frame_done(struct wlr_scene_node *node,
 		struct wlr_scene_output *scene_output, struct timespec *now) {
-	if (!node->enabled) {
+	if (!node->enabled || node->frozen) {
 		return;
 	}
 
@@ -2750,7 +2827,7 @@ void wlr_scene_output_send_frame_done(struct wlr_scene_output *scene_output,
 static void scene_output_for_each_scene_buffer(const struct wlr_box *output_box,
 		struct wlr_scene_node *node, int lx, int ly,
 		wlr_scene_buffer_iterator_func_t user_iterator, void *user_data) {
-	if (!node->enabled) {
+	if (!node->enabled || node->frozen) {
 		return;
 	}
 

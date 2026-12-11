@@ -78,6 +78,7 @@ struct wlr_scene_node {
 
 	struct {
 		pixman_region32_t visible;
+		bool frozen;
 	} WLR_PRIVATE;
 };
 
@@ -96,6 +97,8 @@ struct wlr_scene_tree {
 	struct {
 		struct wlr_box bounding_box;
 		bool bounding_box_valid;
+		struct wlr_scene_tree *snapshot; // May be NULL
+		struct wlr_scene_tree *freeze_owner; // May be NULL
 	} WLR_PRIVATE;
 };
 
@@ -128,10 +131,20 @@ struct wlr_scene {
 /** A scene-graph node displaying a single surface. */
 struct wlr_scene_surface {
 	struct wlr_scene_buffer *buffer;
+
+	// NULL for saved buffers whose surface have been destroyed
 	struct wlr_surface *surface;
 
 	struct {
 		struct wlr_box clip;
+
+		struct wl_list link; // scene_surface_addon.surfaces
+		bool surface_destroyed, frozen;
+		pixman_region32_t frozen_input;
+		uint32_t frozen_seq;
+		struct wlr_drm_syncobj_merger *frozen_release; // May be NULL
+		struct wlr_presentation_feedback *frozen_feedback; // May be NULL
+		struct wlr_buffer *frozen_buffer; // May be NULL
 
 		struct wlr_addon addon;
 
@@ -216,6 +229,8 @@ struct wlr_scene_buffer {
 		struct wl_listener buffer_release;
 		struct wl_listener renderer_destroy;
 
+		struct scene_buffer_texture *shared_texture; // May be NULL
+
 		// True if the underlying buffer is a wlr_single_pixel_buffer_v1
 		bool is_single_pixel_buffer;
 		// If is_single_pixel_buffer is set, contains the color of the buffer
@@ -294,6 +309,24 @@ struct wlr_scene_layer_surface_v1 {
 	} WLR_PRIVATE;
 };
 
+/**
+ * Save a tree's current contents for atomic layout transactions. Changes to the
+ * tree and its surfaces are displayed after wlr_scene_tree_end_freeze.
+ *
+ * Freeze the common ancestor of nodes which may move or be reparented, and
+ * keep that tree under the same parent until the freeze ends. Root trees cannot
+ * be frozen.
+ *
+ * On failure, returns false and leave the tree unfrozen. Destroying the tree
+ * releases its saved buffers. Saved buffers remain visible if their surface is
+ * destroyed.
+ */
+bool wlr_scene_tree_do_freeze(struct wlr_scene_tree *tree);
+/**
+ * Display the tree's current contents and release its saved buffers. Call for
+ * all affected trees before rendering on an atomic layout transaction.
+ */
+void wlr_scene_tree_end_freeze(struct wlr_scene_tree *tree);
 /**
  * Immediately destroy the scene-graph node.
  */
