@@ -33,6 +33,8 @@ struct wlr_ext_image_copy_capture_session_v1 {
 	struct wlr_ext_image_capture_source_v1 *source;
 	struct wlr_ext_image_copy_capture_frame_v1 *frame;
 
+	uint32_t options; // bitmask of enum ext_image_copy_capture_manager_v1_options
+
 	struct {
 		struct wl_signal destroy;
 	} events;

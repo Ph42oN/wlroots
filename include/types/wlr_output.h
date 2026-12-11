@@ -24,6 +24,16 @@ bool output_cursor_set_texture(struct wlr_output_cursor *cursor,
 	uint64_t wait_point);
 bool output_cursor_refresh_color_transform(struct wlr_output_cursor *cursor,
 	const struct wlr_output_image_description *img_desc);
+/**
+ * Returns the cursor box in output-buffer-local coordinates
+ */
+void output_cursor_get_box_in_output_buffer(struct wlr_output_cursor *cursor, struct wlr_box *box);
+/**
+ * Returns the cursor box in the coordinates of the buffer passed to
+ * output->impl->set_cursor
+ */
+void output_cursor_get_box_in_hardware_buffer(struct wlr_output_cursor *cursor,
+	const struct wlr_buffer *hardware_buffer, struct wlr_box *box);
 
 void output_defer_present(struct wlr_output *output, struct wlr_output_event_present event);
 

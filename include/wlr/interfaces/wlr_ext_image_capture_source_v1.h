@@ -18,8 +18,7 @@ struct wlr_renderer;
 struct wlr_seat;
 
 struct wlr_ext_image_capture_source_v1_interface {
-	// TODO: drop with_cursors flag
-	void (*start)(struct wlr_ext_image_capture_source_v1 *source, bool with_cursors);
+	void (*start)(struct wlr_ext_image_capture_source_v1 *source);
 	void (*stop)(struct wlr_ext_image_capture_source_v1 *source);
 	void (*request_frame)(struct wlr_ext_image_capture_source_v1 *source, bool schedule_frame);
 	void (*copy_frame)(struct wlr_ext_image_capture_source_v1 *source,
