@@ -1290,6 +1290,39 @@ static const struct wlr_addon_interface surface_addon_impl = {
 	.destroy = xwayland_surface_handle_addon_destroy,
 };
 
+/**
+ * Counts the icons in a _NET_WM_ICON reply, stopping at the first header that
+ * does not fit in the rest of the property.
+ *
+ * xcb_ewmh_get_wm_icon_from_reply() is not used here: in libxcb-wm 0.4.2,
+ * its size check (width * height + 2) * 4 wraps around for some sizes, which
+ * makes it loop forever or accept an icon larger than the property.
+ */
+static unsigned int count_wm_icons(xcb_get_property_reply_t *reply) {
+	if (reply->type != XCB_ATOM_CARDINAL || reply->format != 32) {
+		return 0;
+	}
+
+	uint32_t len = xcb_get_property_value_length(reply) / sizeof(uint32_t);
+	const uint32_t *data = xcb_get_property_value(reply);
+	unsigned int num_icons = 0;
+	while (len > 2) {
+		uint32_t width = data[0];
+		uint32_t height = data[1];
+		// Divide instead of multiplying, so that the size cannot wrap around
+		if (width == 0 || height == 0 || width > (len - 2) / height) {
+			break;
+		}
+
+		uint32_t icon_len = width * height + 2;
+		data += icon_len;
+		len -= icon_len;
+		num_icons++;
+	}
+
+	return num_icons;
+}
+
 bool wlr_xwayland_surface_fetch_icon(
 		const struct wlr_xwayland_surface *xsurface,
 		xcb_ewmh_get_wm_icon_reply_t *icon_reply) {
@@ -1304,10 +1337,12 @@ bool wlr_xwayland_surface_fetch_icon(
 		return false;
 	}
 
-	if (!xcb_ewmh_get_wm_icon_from_reply(icon_reply, reply)) {
+	icon_reply->num_icons = count_wm_icons(reply);
+	if (icon_reply->num_icons == 0) {
 		free(reply);
 		return false;
 	}
+	icon_reply->_reply = reply;
 
 	return true;
 }
