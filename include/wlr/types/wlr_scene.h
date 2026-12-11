@@ -140,6 +140,7 @@ struct wlr_scene_surface {
 		struct wl_listener frame_done;
 		struct wl_listener surface_destroy;
 		struct wl_listener surface_commit;
+		struct wl_listener xwayland_surface_set_bounding_shape;
 	} WLR_PRIVATE;
 };
 
@@ -196,6 +197,8 @@ struct wlr_scene_buffer {
 	int dst_width, dst_height;
 	enum wl_output_transform transform;
 	pixman_region32_t opaque_region;
+	bool has_shape;
+	pixman_region32_t shape; // Buffer-node-local logical coordinates
 	enum wlr_color_transfer_function transfer_function;
 	enum wlr_color_named_primaries primaries;
 	enum wlr_color_encoding color_encoding;
@@ -518,6 +521,18 @@ struct wlr_scene_buffer_set_buffer_options {
  */
 void wlr_scene_buffer_set_buffer_with_options(struct wlr_scene_buffer *scene_buffer,
 	struct wlr_buffer *buffer, const struct wlr_scene_buffer_set_buffer_options *options);
+
+/**
+ * Set the buffer's display shape in node-local logical coordinates, after the
+ * destination size and transform have been applied. The region is copied and
+ * intersected with the node bounds when rendering; it is not scaled on resize.
+ *
+ * NULL removes the shape restriction (the default). An empty region hides the
+ * entire buffer. This affects rendering and visibility only, not input hit
+ * testing, the source box, the node position or size, or other nodes.
+ */
+void wlr_scene_buffer_set_shape(struct wlr_scene_buffer *scene_buffer,
+	const pixman_region32_t *shape);
 
 /**
  * Sets the buffer's opaque region. This is an optimization hint used to

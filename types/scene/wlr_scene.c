@@ -200,6 +200,7 @@ void wlr_scene_node_destroy(struct wlr_scene_node *node) {
 		scene_buffer_set_buffer(scene_buffer, NULL);
 		scene_buffer_set_texture(scene_buffer, NULL);
 		pixman_region32_fini(&scene_buffer->opaque_region);
+		pixman_region32_fini(&scene_buffer->shape);
 		wlr_drm_syncobj_timeline_unref(scene_buffer->wait_timeline);
 
 		assert(wl_list_empty(&scene_buffer->events.outputs_update.listener_list));
@@ -646,11 +647,23 @@ static bool scene_node_update_iterator(struct wlr_scene_node *node,
 	pixman_region32_union(&node->visible, &node->visible, data->visible);
 	pixman_region32_intersect_rect(&node->visible, &node->visible,
 		lx, ly, box.width, box.height);
+	if (node->type == WLR_SCENE_NODE_BUFFER) {
+		struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
+		if (buffer->has_shape) {
+			pixman_region32_t shape;
+			pixman_region32_init(&shape);
+			pixman_region32_copy(&shape, &buffer->shape);
+			pixman_region32_translate(&shape, lx, ly);
+			pixman_region32_intersect(&node->visible, &node->visible, &shape);
+			pixman_region32_fini(&shape);
+		}
+	}
 
 	if (data->calculate_visibility) {
 		pixman_region32_t opaque;
 		pixman_region32_init(&opaque);
 		scene_node_opaque_region(node, lx, ly, &opaque);
+		pixman_region32_intersect(&opaque, &opaque, &node->visible);
 		pixman_region32_subtract(data->visible, data->visible, &opaque);
 		pixman_region32_fini(&opaque);
 	}
@@ -941,6 +954,7 @@ struct wlr_scene_buffer *wlr_scene_buffer_create(struct wlr_scene_tree *parent,
 	wl_signal_init(&scene_buffer->events.frame_done);
 
 	pixman_region32_init(&scene_buffer->opaque_region);
+	pixman_region32_init(&scene_buffer->shape);
 	wl_list_init(&scene_buffer->buffer_release.link);
 	wl_list_init(&scene_buffer->renderer_destroy.link);
 	scene_buffer->opacity = 1;
@@ -1115,6 +1129,27 @@ void wlr_scene_buffer_set_buffer_with_damage(struct wlr_scene_buffer *scene_buff
 void wlr_scene_buffer_set_buffer(struct wlr_scene_buffer *scene_buffer,
 		struct wlr_buffer *buffer)  {
 	wlr_scene_buffer_set_buffer_with_options(scene_buffer, buffer, NULL);
+}
+
+void wlr_scene_buffer_set_shape(struct wlr_scene_buffer *scene_buffer,
+		const pixman_region32_t *shape) {
+	if (scene_buffer->has_shape == (shape != NULL) &&
+			(shape == NULL || pixman_region32_equal(&scene_buffer->shape, shape))) {
+		return;
+	}
+
+	if (shape != NULL) {
+		pixman_region32_t new_shape;
+		pixman_region32_init(&new_shape);
+		pixman_region32_copy(&new_shape, shape);
+		pixman_region32_fini(&scene_buffer->shape);
+		scene_buffer->shape = new_shape;
+	} else {
+		pixman_region32_clear(&scene_buffer->shape);
+	}
+	scene_buffer->has_shape = shape != NULL;
+
+	scene_node_update(&scene_buffer->node, NULL);
 }
 
 void wlr_scene_buffer_set_opaque_region(struct wlr_scene_buffer *scene_buffer,
@@ -2135,6 +2170,10 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 
 	struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
 	if (buffer->buffer == NULL) {
+		return SCANOUT_INELIGIBLE;
+	}
+
+	if (buffer->has_shape) {
 		return SCANOUT_INELIGIBLE;
 	}
 
