@@ -2109,11 +2109,15 @@ static void xwm_handle_focus_in(struct wlr_xwm *xwm,
 		return;
 	}
 
+	if (xsurface == NULL || xsurface->surface == NULL) {
+		return;
+	}
+
 	// Allow focus changes between surfaces belonging to the same
 	// application. Steam for example relies on this:
 	// https://github.com/swaywm/sway/issues/1865
-	if (xsurface && ((xwm->focus_surface && xsurface->pid == xwm->focus_surface->pid) ||
-			(xwm->offered_focus && xsurface->pid == xwm->offered_focus->pid))) {
+	if ((xwm->focus_surface && xsurface->pid == xwm->focus_surface->pid) ||
+			(xwm->offered_focus && xsurface->pid == xwm->offered_focus->pid)) {
 		xwm_set_focused_window(xwm, xsurface);
 		wl_signal_emit_mutable(&xsurface->events.focus_in, NULL);
 	} else {
