@@ -9,8 +9,7 @@ layout(location = 0) out vec4 out_color;
 
 /* struct wlr_vk_frag_output_pcr_data */
 layout(push_constant, row_major) uniform UBO {
-	layout(offset = 48) mat4 matrix;
-	float lut_3d_offset;
+	layout(offset = 48) float lut_3d_offset;
 	float lut_3d_scale;
 } data;
 
@@ -60,6 +59,8 @@ vec3 linear_color_to_bt1886(vec3 color) {
 
 void main() {
 	vec4 in_color = subpassLoad(in_color).rgba;
+	// mirrors the increase from pass.c
+	in_color.rgb /= 65000.0;
 
 	// Convert from pre-multiplied alpha to straight alpha
 	float alpha = in_color.a;
@@ -69,8 +70,6 @@ void main() {
 	} else {
 		rgb = in_color.rgb / alpha;
 	}
-
-	rgb = mat3(data.matrix) * rgb;
 
 	if (OUTPUT_TRANSFORM != OUTPUT_TRANSFORM_IDENTITY) {
 		rgb = max(rgb, vec3(0));
