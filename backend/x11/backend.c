@@ -24,6 +24,7 @@
 #include <wlr/backend/interface.h>
 #include <wlr/backend/x11.h>
 #include <wlr/interfaces/wlr_keyboard.h>
+#include <wlr/types/wlr_keyboard.h>
 #include <wlr/interfaces/wlr_pointer.h>
 #include <wlr/util/log.h>
 
@@ -63,6 +64,27 @@ static void handle_x11_unknown_event(struct wlr_x11_backend *x11,
 static void handle_x11_event(struct wlr_x11_backend *x11,
 		xcb_generic_event_t *event) {
 	switch (event->response_type & XCB_EVENT_RESPONSE_TYPE_MASK) {
+	case XCB_FOCUS_OUT: {
+		xcb_focus_out_event_t *ev = (xcb_focus_out_event_t *)event;
+		if (ev->detail == XCB_NOTIFY_DETAIL_INFERIOR ||
+				get_x11_output_from_window_id(x11, ev->event) == NULL) {
+			break;
+		}
+
+		// The parent X server can grab the keyboard while switching windows,
+		// hiding key releases from the XInput2 event stream. Ensure that a
+		// client never inherits keys left pressed when X11 focus is lost.
+		while (x11->keyboard.num_keycodes > 0) {
+			struct wlr_keyboard_key_event key_event = {
+				.time_msec = x11->time,
+				.keycode = x11->keyboard.keycodes[0],
+				.state = WL_KEYBOARD_KEY_STATE_RELEASED,
+				.update_state = true,
+			};
+			wlr_keyboard_notify_key(&x11->keyboard, &key_event);
+		}
+		break;
+	}
 	case XCB_EXPOSE: {
 		xcb_expose_event_t *ev = (xcb_expose_event_t *)event;
 		struct wlr_x11_output *output =
