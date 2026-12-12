@@ -291,9 +291,6 @@ static void xdg_popup_handle_grab(struct wl_client *client,
 		return;
 	}
 
-	struct wlr_xdg_popup_grab *popup_grab = get_xdg_shell_popup_grab_from_seat(
-		popup->base->client->shell, seat_client->seat);
-
 	if (!wl_list_empty(&popup->base->popups)) {
 		wl_resource_post_error(popup->base->client->resource,
 			XDG_WM_BASE_ERROR_NOT_THE_TOPMOST_POPUP,
@@ -301,6 +298,8 @@ static void xdg_popup_handle_grab(struct wl_client *client,
 		return;
 	}
 
+	struct wlr_xdg_popup_grab *popup_grab = get_xdg_shell_popup_grab_from_seat(
+		popup->base->client->shell, seat_client->seat);
 	popup_grab->client = popup->base->client->client;
 	popup->seat = seat_client->seat;
 
