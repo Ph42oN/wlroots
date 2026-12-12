@@ -1,13 +1,14 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <sys/mman.h>
 #include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 #include "virtual-keyboard-unstable-v1-protocol.h"
+
+#define MAX_KEYMAP_SIZE (4 * 1024 * 1024)
 
 static const struct wlr_keyboard_impl keyboard_impl = {
 	.name = "virtual-keyboard",
@@ -59,17 +60,28 @@ static void virtual_keyboard_keymap(struct wl_client *client,
 		return;
 	}
 
+	if (size > MAX_KEYMAP_SIZE) {
+		goto context_fail;
+	}
+
 	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	if (!context) {
 		goto context_fail;
 	}
-	void *data = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
-	if (data == MAP_FAILED) {
+
+	char *data = malloc(size);
+	if (!data) {
 		goto fd_fail;
 	}
+
+	if (pread(fd, data, size, 0) != (ssize_t)size) {
+		free(data);
+		goto fd_fail;
+	}
+
 	struct xkb_keymap *keymap = xkb_keymap_new_from_buffer(context, data, size,
 		XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
-	munmap(data, size);
+	free(data);
 	if (!keymap) {
 		goto keymap_fail;
 	}
