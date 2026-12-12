@@ -252,7 +252,9 @@ static void layer_surface_handle_get_popup(struct wl_client *client,
 	}
 
 	if (popup->parent != NULL) {
-		wl_resource_post_error(layer_resource, -1, "xdg_popup already has a parent");
+		wl_resource_post_error(layer_resource,
+			ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
+			"xdg_popup already has a parent");
 		return;
 	}
 	popup->parent = parent->surface;
@@ -269,9 +271,8 @@ static void layer_surface_set_layer(struct wl_client *client,
 	}
 	uint32_t version = wl_resource_get_version(surface->resource);
 	if (!zwlr_layer_shell_v1_layer_is_valid(layer, version)) {
-		// XXX: this sends a zwlr_layer_shell_v1 error to a zwlr_layer_surface_v1 object
 		wl_resource_post_error(surface->resource,
-				ZWLR_LAYER_SHELL_V1_ERROR_INVALID_LAYER,
+				ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
 				"Invalid layer %" PRIu32, layer);
 		return;
 	}
@@ -356,7 +357,7 @@ static void layer_surface_role_client_commit(struct wlr_surface *wlr_surface) {
 
 	if (wlr_surface_state_has_buffer(&wlr_surface->pending) && !surface->configured) {
 		wlr_surface_reject_pending(wlr_surface, surface->resource,
-			ZWLR_LAYER_SHELL_V1_ERROR_ALREADY_CONSTRUCTED,
+			ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_SURFACE_STATE,
 			"layer_surface has never been configured");
 		return;
 	}
