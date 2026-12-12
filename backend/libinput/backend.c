@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <libinput.h>
 #include <stdlib.h>
@@ -7,6 +8,9 @@
 #include <wlr/util/log.h>
 #include "backend/libinput.h"
 #include "util/env.h"
+#include "util/time.h"
+
+#define WAIT_DEVICE_TIMEOUT 10000 // ms
 
 static struct wlr_libinput_backend *get_libinput_backend_from_backend(
 		struct wlr_backend *wlr_backend) {
@@ -52,6 +56,14 @@ static const struct libinput_interface libinput_impl = {
 	.close_restricted = libinput_close_restricted
 };
 
+static void backend_process_events(struct wlr_libinput_backend *backend) {
+	struct libinput_event *event;
+	while ((event = libinput_get_event(backend->libinput_context))) {
+		handle_libinput_event(backend, event);
+		libinput_event_destroy(event);
+	}
+}
+
 static int handle_libinput_readable(int fd, uint32_t mask, void *_backend) {
 	struct wlr_libinput_backend *backend = _backend;
 	int ret = libinput_dispatch(backend->libinput_context);
@@ -60,12 +72,30 @@ static int handle_libinput_readable(int fd, uint32_t mask, void *_backend) {
 		wlr_backend_destroy(&backend->backend);
 		return 0;
 	}
-	struct libinput_event *event;
-	while ((event = libinput_get_event(backend->libinput_context))) {
-		handle_libinput_event(backend, event);
-		libinput_event_destroy(event);
-	}
+	backend_process_events(backend);
 	return 0;
+}
+
+static bool backend_wait_device(struct wlr_libinput_backend *backend) {
+	uint64_t started_at = get_current_time_msec();
+	uint64_t timeout = WAIT_DEVICE_TIMEOUT;
+	while (wl_list_empty(&backend->devices)) {
+		int ret = wl_event_loop_dispatch(backend->session->event_loop, (int)timeout);
+		if (ret < 0) {
+			wlr_log_errno(WLR_ERROR, "Failed to wait for input devices: "
+				"wl_event_loop_dispatch() failed");
+			return false;
+		}
+
+		uint64_t now = get_current_time_msec();
+		if (now >= started_at + WAIT_DEVICE_TIMEOUT) {
+			wlr_log(WLR_ERROR, "Timed out waiting for input devices");
+			break;
+		}
+		timeout = started_at + WAIT_DEVICE_TIMEOUT - now;
+	}
+
+	return !wl_list_empty(&backend->devices);
 }
 
 static enum wlr_log_importance libinput_log_priority_to_wlr(
@@ -104,23 +134,23 @@ static bool backend_start(struct wlr_backend *wlr_backend) {
 	libinput_log_set_priority(backend->libinput_context, LIBINPUT_LOG_PRIORITY_ERROR);
 
 	int libinput_fd = libinput_get_fd(backend->libinput_context);
-
-	handle_libinput_readable(libinput_fd, WL_EVENT_READABLE, backend);
-	if (!env_parse_bool("WLR_LIBINPUT_NO_DEVICES") && wl_list_empty(&backend->devices)) {
-		wlr_log(WLR_ERROR, "libinput initialization failed, no input devices");
-		wlr_log(WLR_ERROR, "Set WLR_LIBINPUT_NO_DEVICES=1 to suppress this check");
-		return false;
-	}
-
-	if (backend->input_event) {
-		wl_event_source_remove(backend->input_event);
-	}
 	backend->input_event = wl_event_loop_add_fd(backend->session->event_loop, libinput_fd,
 			WL_EVENT_READABLE, handle_libinput_readable, backend);
 	if (!backend->input_event) {
 		wlr_log(WLR_ERROR, "Failed to create input event on event loop");
 		return false;
 	}
+
+	backend_process_events(backend);
+
+	if (!env_parse_bool("WLR_LIBINPUT_NO_DEVICES") && !backend_wait_device(backend)) {
+		wlr_log(WLR_ERROR, "libinput initialization failed, no input devices");
+		wlr_log(WLR_ERROR, "Set WLR_LIBINPUT_NO_DEVICES=1 to suppress this check");
+		wl_event_source_remove(backend->input_event);
+		backend->input_event = NULL;
+		return false;
+	}
+
 	wlr_log(WLR_DEBUG, "libinput successfully initialized");
 	return true;
 }
