@@ -261,7 +261,6 @@ static struct wlr_egl *egl_create(void) {
 
 static bool device_is_software(struct wlr_egl *egl, EGLDeviceEXT *device,
 		const char *device_exts_str) {
-#ifdef EGL_DEVICE_TYPE_EXT // added in EGL_EGLEXT_VERSION 20260319
 	if (check_egl_ext(device_exts_str, "EGL_EXT_device_type")) {
 		EGLAttrib device_type;
 		if (!egl->procs.eglQueryDeviceAttribEXT(egl->device, EGL_DEVICE_TYPE_EXT, &device_type)) {
@@ -270,7 +269,6 @@ static bool device_is_software(struct wlr_egl *egl, EGLDeviceEXT *device,
 			return device_type == EGL_DEVICE_TYPE_CPU_EXT;
 		}
 	}
-#endif
 	return check_egl_ext(device_exts_str, "EGL_MESA_device_software");
 }
 
