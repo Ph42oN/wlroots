@@ -1,6 +1,8 @@
 #include <assert.h>
+#include <inttypes.h>
 #include <stdlib.h>
 #include <wayland-server-core.h>
+#include <wayland-server-protocol.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_tearing_control_v1.h>
 #include <wlr/util/log.h>
@@ -69,6 +71,15 @@ static void destroy_tearing_resource_impl(struct wl_resource *resource) {
 
 static void tearing_control_handle_set_presentation_hint(struct wl_client *client,
 		struct wl_resource *resource, uint32_t hint) {
+	uint32_t version = wl_resource_get_version(resource);
+	if (!wp_tearing_control_v1_presentation_hint_is_valid(hint, version)) {
+		wl_resource_post_error(wl_client_get_object(client, 1),
+			WL_DISPLAY_ERROR_INVALID_METHOD,
+			"Invalid presentation hint %"PRIu32" for wp_tearing_control_v1#%"PRIu32,
+			hint, wl_resource_get_id(resource));
+		return;
+	}
+
 	struct wlr_tearing_control_v1 *surface_hint =
 		tearing_surface_hint_from_resource(resource);
 	surface_hint->pending = hint;

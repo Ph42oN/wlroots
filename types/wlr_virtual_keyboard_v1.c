@@ -1,7 +1,9 @@
 #include <assert.h>
+#include <inttypes.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <wayland-server-protocol.h>
 #include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
@@ -101,6 +103,15 @@ static void virtual_keyboard_key(struct wl_client *client,
 			"Cannot send a keypress before defining a keymap");
 		return;
 	}
+
+	if (!wl_keyboard_key_state_is_valid(state, 1)) {
+		wl_resource_post_error(wl_client_get_object(client, 1),
+			WL_DISPLAY_ERROR_INVALID_METHOD,
+			"Invalid key state %"PRIu32" for zwp_virtual_keyboard_v1#%"PRIu32,
+			state, wl_resource_get_id(resource));
+		return;
+	}
+
 	struct wlr_keyboard_key_event event = {
 		.time_msec = time,
 		.keycode = key,

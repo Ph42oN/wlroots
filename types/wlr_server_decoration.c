@@ -1,5 +1,7 @@
 #include <assert.h>
+#include <inttypes.h>
 #include <stdlib.h>
+#include <wayland-server-protocol.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_server_decoration.h>
 #include <wlr/util/log.h>
@@ -24,9 +26,23 @@ static void server_decoration_handle_request_mode(struct wl_client *client,
 		struct wl_resource *resource, uint32_t mode) {
 	struct wlr_server_decoration *decoration =
 		decoration_from_resource(resource);
-	if (decoration == NULL || decoration->mode == mode) {
+	if (!decoration) {
 		return;
 	}
+
+	uint32_t version = wl_resource_get_version(resource);
+	if (!org_kde_kwin_server_decoration_mode_is_valid(mode, version)) {
+		wl_resource_post_error(wl_client_get_object(client, 1),
+			WL_DISPLAY_ERROR_INVALID_METHOD,
+			"Invalid decoration mode %"PRIu32" for org_kde_kwin_server_decoration#%"PRIu32,
+			mode, wl_resource_get_id(resource));
+		return;
+	}
+
+	if (decoration->mode == mode) {
+		return;
+	}
+
 	decoration->mode = mode;
 	wl_signal_emit_mutable(&decoration->events.mode, NULL);
 	org_kde_kwin_server_decoration_send_mode(decoration->resource,

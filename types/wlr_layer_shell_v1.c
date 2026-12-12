@@ -292,7 +292,8 @@ static void layer_surface_set_exclusive_edge(struct wl_client *client,
 		return;
 	}
 	uint32_t version = wl_resource_get_version(surface->resource);
-	if (!zwlr_layer_surface_v1_anchor_is_valid(edge, version)) {
+	if (!zwlr_layer_surface_v1_anchor_is_valid(edge, version) ||
+			__builtin_popcount(edge) > 1) {
 		wl_resource_post_error(surface->resource,
 				ZWLR_LAYER_SURFACE_V1_ERROR_INVALID_EXCLUSIVE_EDGE,
 				"invalid exclusive edge %" PRIu32, edge);

@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <inttypes.h>
 #include <pixman.h>
 #include <stdlib.h>
 #include <wlr/interfaces/wlr_ext_image_capture_source_v1.h>
@@ -588,6 +589,14 @@ static void cursor_session_handle_source_update(struct wl_listener *listener,
 static void manager_handle_create_session(struct wl_client *client,
 		struct wl_resource *manager_resource, uint32_t new_id,
 		struct wl_resource *source_resource, uint32_t options) {
+	uint32_t version = wl_resource_get_version(manager_resource);
+	if (!ext_image_copy_capture_manager_v1_options_is_valid(options, version)) {
+		wl_resource_post_error(manager_resource,
+			EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_ERROR_INVALID_OPTION,
+			"Invalid options %"PRIu32, options);
+		return;
+	}
+
 	struct wlr_ext_image_capture_source_v1 *source =
 		wlr_ext_image_capture_source_v1_from_resource(source_resource);
 	session_create(manager_resource, new_id, source, options, manager_from_resource(manager_resource));

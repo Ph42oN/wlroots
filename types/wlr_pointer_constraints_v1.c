@@ -1,9 +1,11 @@
 #include <assert.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <pixman.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <wayland-server-core.h>
+#include <wayland-server-protocol.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/util/box.h>
@@ -207,6 +209,13 @@ static void pointer_constraint_create(struct wl_client *client,
 		wlr_seat_client_from_pointer_resource(pointer_resource);
 
 	uint32_t version = wl_resource_get_version(pointer_constraints_resource);
+	if (!zwp_pointer_constraints_v1_lifetime_is_valid(lifetime, version)) {
+		wl_resource_post_error(wl_client_get_object(client, 1),
+			WL_DISPLAY_ERROR_INVALID_METHOD,
+			"Invalid constraint lifetime %"PRIu32" for zwp_pointer_constraints_v1#%"PRIu32,
+			(uint32_t)lifetime, wl_resource_get_id(pointer_constraints_resource));
+		return;
+	}
 
 	bool locked_pointer = type == WLR_POINTER_CONSTRAINT_V1_LOCKED;
 

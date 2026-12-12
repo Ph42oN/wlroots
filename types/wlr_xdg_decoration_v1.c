@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
@@ -25,6 +26,14 @@ static void toplevel_decoration_handle_destroy(struct wl_client *client,
 static void toplevel_decoration_handle_set_mode(struct wl_client *client,
 		struct wl_resource *resource,
 		enum zxdg_toplevel_decoration_v1_mode mode) {
+	uint32_t version = wl_resource_get_version(resource);
+	if (!zxdg_toplevel_decoration_v1_mode_is_valid(mode, version)) {
+		wl_resource_post_error(resource,
+			ZXDG_TOPLEVEL_DECORATION_V1_ERROR_INVALID_MODE,
+			"Invalid decoration mode %"PRIu32, (uint32_t)mode);
+		return;
+	}
+
 	struct wlr_xdg_toplevel_decoration_v1 *decoration =
 		toplevel_decoration_from_resource(resource);
 
