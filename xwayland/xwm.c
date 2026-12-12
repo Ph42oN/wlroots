@@ -2261,7 +2261,9 @@ static int x11_event_handler(int fd, uint32_t mask, void *data) {
 	}
 
 	int count = 0;
-	if (mask & WL_EVENT_READABLE) {
+	// wl_event_source_check() invokes the callback with mask == 0 to drain
+	// events already buffered in libxcb after synchronous xcb_*_reply() calls.
+	if (mask == 0 || (mask & WL_EVENT_READABLE)) {
 		count = read_x11_events(xwm);
 		if (count) {
 			xwm_schedule_flush(xwm);
