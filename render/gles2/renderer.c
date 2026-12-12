@@ -331,7 +331,7 @@ static int gles2_get_render_time(struct wlr_render_timer *wlr_timer) {
 		return -1;
 	}
 
-	GLint available;
+	GLint available = GL_FALSE;
 	renderer->procs.glGetQueryObjectivEXT(timer->id,
 		GL_QUERY_RESULT_AVAILABLE_EXT, &available);
 	if (!available) {
