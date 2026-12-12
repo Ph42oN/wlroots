@@ -3,6 +3,7 @@ wlr_files += files(
 	'array.c',
 	'box.c',
 	'env.c',
+	'event_loop.c',
 	'fd.c',
 	'global.c',
 	'log.c',

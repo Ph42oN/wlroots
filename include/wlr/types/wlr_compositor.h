@@ -258,6 +258,7 @@ struct wlr_surface {
 
 		bool handling_commit;
 		bool pending_rejected;
+		uint64_t commit_dispatch_seq;
 
 		int32_t preferred_buffer_scale;
 		bool preferred_buffer_transform_sent;

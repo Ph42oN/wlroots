@@ -278,6 +278,9 @@ struct wlr_output {
 		struct wlr_output_image_description image_description_value;
 		struct wlr_color_transform *color_transform;
 		struct wlr_color_primaries default_primaries_value;
+
+		// Dispatch sequence when needs_frame was set.
+		uint64_t needs_frame_dispatch_seq;
 	} WLR_PRIVATE;
 };
 
@@ -310,6 +313,10 @@ enum wlr_output_present_flag {
 	WLR_OUTPUT_PRESENT_HW_COMPLETION = 0x4,
 	// The presentation of this update was done zero-copy.
 	WLR_OUTPUT_PRESENT_ZERO_COPY = 0x8,
+	// The display hardware was operating at a fixed refresh rate.
+	WLR_OUTPUT_PRESENT_FIXED_RATE = 0x10,
+	// The display hardware was operating at a variable refresh rate.
+	WLR_OUTPUT_PRESENT_VARIABLE_RATE = 0x20,
 };
 
 struct wlr_output_event_present {
