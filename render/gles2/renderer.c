@@ -620,10 +620,16 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
 		load_gl_proc(&renderer->procs.glQueryCounterEXT, "glQueryCounterEXT");
 		load_gl_proc(&renderer->procs.glGetQueryObjectivEXT, "glGetQueryObjectivEXT");
 		load_gl_proc(&renderer->procs.glGetQueryObjectui64vEXT, "glGetQueryObjectui64vEXT");
-		if (eglGetProcAddress("glGetInteger64vEXT")) {
-			load_gl_proc(&renderer->procs.glGetInteger64vEXT, "glGetInteger64vEXT");
-		} else {
+		// glGetInteger64vEXT is only required without OpenGL ES 3.0, which
+		// has glGetInteger64v. eglGetProcAddress() may return non-NULL for
+		// a function the implementation lacks, so pick by context version.
+		EGLint client_version = 2;
+		eglQueryContext(egl->display, egl->context,
+			EGL_CONTEXT_CLIENT_VERSION, &client_version);
+		if (client_version >= 3) {
 			load_gl_proc(&renderer->procs.glGetInteger64vEXT, "glGetInteger64v");
+		} else {
+			load_gl_proc(&renderer->procs.glGetInteger64vEXT, "glGetInteger64vEXT");
 		}
 	}
 
