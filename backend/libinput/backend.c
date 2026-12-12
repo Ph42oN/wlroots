@@ -52,6 +52,14 @@ static const struct libinput_interface libinput_impl = {
 	.close_restricted = libinput_close_restricted
 };
 
+static void drain_libinput_events(struct wlr_libinput_backend *backend) {
+	struct libinput_event *event;
+	while ((event = libinput_get_event(backend->libinput_context))) {
+		handle_libinput_event(backend, event);
+		libinput_event_destroy(event);
+	}
+}
+
 static int handle_libinput_readable(int fd, uint32_t mask, void *_backend) {
 	struct wlr_libinput_backend *backend = _backend;
 	int ret = libinput_dispatch(backend->libinput_context);
@@ -60,11 +68,7 @@ static int handle_libinput_readable(int fd, uint32_t mask, void *_backend) {
 		wlr_backend_destroy(&backend->backend);
 		return 0;
 	}
-	struct libinput_event *event;
-	while ((event = libinput_get_event(backend->libinput_context))) {
-		handle_libinput_event(backend, event);
-		libinput_event_destroy(event);
-	}
+	drain_libinput_events(backend);
 	return 0;
 }
 
@@ -172,6 +176,10 @@ static void session_signal(struct wl_listener *listener, void *data) {
 	} else {
 		libinput_suspend(backend->libinput_context);
 	}
+
+	// Suspend and resume can queue device events without making the libinput
+	// fd readable. Publish the new seat state before the next physical event.
+	drain_libinput_events(backend);
 }
 
 static void handle_session_destroy(struct wl_listener *listener, void *data) {
