@@ -16,15 +16,6 @@
 
 #include "render/egl.h"
 
-// mesa ships old GL headers that don't include this type, so for distros that use headers from
-// mesa we need to def it ourselves until they update.
-// https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/23144
-typedef void (GL_APIENTRYP PFNGLGETINTEGER64VEXTPROC) (GLenum pname, GLint64 *data);
-
-// libglvnd ships old GL headers that don't include this constant:
-// https://gitlab.freedesktop.org/glvnd/libglvnd/-/merge_requests/299
-#define GL_PACK_ROW_LENGTH_NV 0x0D02
-
 struct wlr_gles2_pixel_format {
 	uint32_t drm_format;
 	// optional field, if empty then internalformat = format
