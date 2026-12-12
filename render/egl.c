@@ -261,7 +261,6 @@ static struct wlr_egl *egl_create(void) {
 
 static bool device_is_software(struct wlr_egl *egl, EGLDeviceEXT *device,
 		const char *device_exts_str) {
-#ifdef EGL_DEVICE_TYPE_EXT // added in EGL_EGLEXT_VERSION 20260319
 	if (check_egl_ext(device_exts_str, "EGL_EXT_device_type")) {
 		EGLAttrib device_type;
 		if (!egl->procs.eglQueryDeviceAttribEXT(egl->device, EGL_DEVICE_TYPE_EXT, &device_type)) {
@@ -270,7 +269,6 @@ static bool device_is_software(struct wlr_egl *egl, EGLDeviceEXT *device,
 			return device_type == EGL_DEVICE_TYPE_CPU_EXT;
 		}
 	}
-#endif
 	return check_egl_ext(device_exts_str, "EGL_MESA_device_software");
 }
 
@@ -329,12 +327,10 @@ static bool egl_init_display(struct wlr_egl *egl, EGLDisplay display,
 			return false;
 		}
 
-#ifdef EGL_DRIVER_NAME_EXT
 		if (check_egl_ext(device_exts_str, "EGL_EXT_device_persistent_id")) {
 			driver_name = egl->procs.eglQueryDeviceStringEXT(egl->device,
 				EGL_DRIVER_NAME_EXT);
 		}
-#endif
 
 		egl->exts.EXT_device_drm =
 			check_egl_ext(device_exts_str, "EGL_EXT_device_drm");
@@ -1022,7 +1018,6 @@ static int dup_egl_device_drm_fd(struct wlr_egl *egl) {
 	}
 
 	char *render_name = NULL;
-#ifdef EGL_EXT_device_drm_render_node
 	if (egl->exts.EXT_device_drm_render_node) {
 		const char *name = egl->procs.eglQueryDeviceStringEXT(egl->device,
 			EGL_DRM_RENDER_NODE_FILE_EXT);
@@ -1032,7 +1027,6 @@ static int dup_egl_device_drm_fd(struct wlr_egl *egl) {
 		}
 		render_name = strdup(name);
 	}
-#endif
 
 	if (render_name == NULL) {
 		const char *primary_name = egl->procs.eglQueryDeviceStringEXT(egl->device,

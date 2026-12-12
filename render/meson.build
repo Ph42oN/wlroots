@@ -47,7 +47,7 @@ if 'gles2' in renderers or 'auto' in renderers
 			dependencies: egl,
 			prefix: '#include <EGL/eglext.h>',
 		).to_int()
-		if eglext_version < 20210604
+		if eglext_version < 20260319
 			egl = dependency(
 				'',
 				required: 'gles2' in renderers,
