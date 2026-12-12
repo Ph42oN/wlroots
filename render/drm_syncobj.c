@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <errno.h>
 #include <xf86drm.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -174,6 +175,20 @@ bool wlr_drm_syncobj_timeline_check(struct wlr_drm_syncobj_timeline *timeline,
 	}
 
 	*result = ret == 0;
+	return true;
+}
+
+bool wlr_drm_syncobj_timeline_wait(struct wlr_drm_syncobj_timeline *timeline,
+		uint64_t point) {
+	int ret;
+	do {
+		ret = drmSyncobjTimelineWait(timeline->drm_fd, &timeline->handle, &point,
+			1, INT64_MAX, DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT, NULL);
+	} while (ret == -EINTR);
+	if (ret != 0) {
+		wlr_log_errno(WLR_ERROR, "drmSyncobjTimelineWait() failed");
+		return false;
+	}
 	return true;
 }
 

@@ -58,6 +58,7 @@ struct wlr_ext_image_copy_capture_frame_v1 {
 
 	struct {
 		struct wlr_ext_image_copy_capture_session_v1 *session;
+		struct wlr_ext_image_copy_capture_pending_v1 *pending; // may be NULL
 	} WLR_PRIVATE;
 };
 
@@ -67,7 +68,8 @@ struct wlr_ext_image_copy_capture_manager_v1 *wlr_ext_image_copy_capture_manager
 /**
  * Notify the client that the frame is ready.
  *
- * This function destroys the frame.
+ * Do not access the frame after this call. The ready event and destruction
+ * are deferred until any pending copy completes.
  */
 void wlr_ext_image_copy_capture_frame_v1_ready(struct wlr_ext_image_copy_capture_frame_v1 *frame,
 	enum wl_output_transform transform, const struct timespec *presentation_time);
@@ -80,6 +82,8 @@ void wlr_ext_image_copy_capture_frame_v1_fail(struct wlr_ext_image_copy_capture_
 	enum ext_image_copy_capture_frame_v1_failure_reason reason);
 /**
  * Copy a struct wlr_buffer into the client-provided buffer for the frame.
+ *
+ * On success, call wlr_ext_image_copy_capture_frame_v1_ready().
  */
 bool wlr_ext_image_copy_capture_frame_v1_copy_buffer(struct wlr_ext_image_copy_capture_frame_v1 *frame,
 	struct wlr_buffer *src, struct wlr_renderer *renderer);
