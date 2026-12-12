@@ -59,7 +59,7 @@ struct wlr_wl_backend {
 struct wlr_wl_buffer {
 	struct wlr_buffer *buffer;
 	struct wl_buffer *wl_buffer;
-	bool released;
+	bool released; // only when wl_surface.get_release is unsupported
 	struct wl_list link; // wlr_wl_backend.buffers
 	struct wl_listener buffer_destroy;
 

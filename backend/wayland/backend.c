@@ -355,8 +355,15 @@ static void registry_global(void *data, struct wl_registry *registry,
 	wlr_log(WLR_DEBUG, "Remote wayland global: %s v%" PRIu32, iface, version);
 
 	if (strcmp(iface, wl_compositor_interface.name) == 0) {
+		uint32_t target_version = version;
+		if (version < 4) {
+			target_version = 4;
+		}
+		if (version > 7) {
+			target_version = 7;
+		}
 		wl->compositor = wl_registry_bind(registry, name,
-			&wl_compositor_interface, 4);
+			&wl_compositor_interface, target_version);
 	} else if (strcmp(iface, wl_seat_interface.name) == 0) {
 		uint32_t target_version = version;
 		if (version < 5) {
