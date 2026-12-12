@@ -143,12 +143,6 @@ static int xwm_handle_selection_property_notify(struct wlr_xwm *xwm,
 
 int xwm_handle_selection_event(struct wlr_xwm *xwm,
 		xcb_generic_event_t *event) {
-	if (xwm->seat == NULL) {
-		wlr_log(WLR_DEBUG, "not handling selection events: "
-			"no seat assigned to xwayland");
-		return 0;
-	}
-
 	switch (event->response_type & XCB_EVENT_RESPONSE_TYPE_MASK) {
 	case XCB_SELECTION_NOTIFY:
 		xwm_handle_selection_notify(xwm, (xcb_selection_notify_event_t *)event);

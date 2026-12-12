@@ -466,6 +466,12 @@ void xwm_handle_selection_notify(struct wlr_xwm *xwm,
 			xwm_selection_transfer_destroy(transfer);
 		}
 	} else if (event->target == xwm->atoms[TARGETS]) {
+		if (!xwm->seat) {
+			wlr_log(WLR_DEBUG, "not setting the Wayland selection: "
+				"no seat assigned to xwayland");
+			return;
+		}
+
 		// No xwayland surface focused, deny access to clipboard
 		if (xwm->focus_surface == NULL) {
 			wlr_log(WLR_DEBUG, "denying write access to clipboard: "
@@ -492,7 +498,7 @@ int xwm_handle_xfixes_selection_notify(struct wlr_xwm *xwm,
 	}
 
 	if (event->owner == XCB_WINDOW_NONE) {
-		if (selection->owner != selection->window) {
+		if (selection->owner != selection->window && xwm->seat) {
 			// A real X client selection went away, not our proxy selection
 			if (selection == &xwm->clipboard_selection) {
 				wlr_seat_request_set_selection(xwm->seat, NULL, NULL,
