@@ -12,8 +12,8 @@
 #include <pixman.h>
 #include <wayland-server-core.h>
 #include <wlr/render/drm_format_set.h>
+#include <wlr/types/wlr_scene.h>
 
-struct wlr_scene_node;
 struct wlr_allocator;
 struct wlr_renderer;
 
@@ -163,6 +163,17 @@ bool wlr_ext_output_image_capture_source_manager_v1_request_accept(
  */
 struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_with_raw_output(
 	struct wlr_output *output);
+
+/**
+ * Create a capture source using a headless virtual output, on the wlr_scene the
+ * provided output belongs to.
+ * The provided output is used for tracking capture size and position.
+ *
+ * The scene will be composited again independently for this virtual output,
+ * which is desirable if color management is in use for the real output.
+ */
+struct wlr_ext_image_capture_source_v1 *wlr_ext_image_capture_source_v1_create_with_scene_output(
+	struct wlr_scene_output *reference_output);
 
 struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *
 wlr_ext_foreign_toplevel_image_capture_source_manager_v1_create(struct wl_display *display, uint32_t version);
