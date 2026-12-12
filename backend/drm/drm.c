@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <drm_fourcc.h>
 #include <drm_mode.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <stdint.h>
@@ -2103,7 +2104,14 @@ int handle_drm_event(int fd, uint32_t mask, void *data) {
 		.page_flip_handler2 = handle_page_flip,
 	};
 
+	errno = 0;
 	if (drmHandleEvent(fd, &event) != 0) {
+		if (errno == EAGAIN &&
+				!(mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))) {
+			wlr_log(WLR_DEBUG, "DRM event temporarily unavailable (EAGAIN)");
+			return 1;
+		}
+
 		wlr_log(WLR_ERROR, "drmHandleEvent failed");
 		wlr_backend_destroy(&drm->backend);
 	}
