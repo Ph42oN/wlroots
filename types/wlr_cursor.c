@@ -467,7 +467,9 @@ static void output_cursor_set_xcursor_image(struct wlr_cursor_output_cursor *out
 	struct wlr_xcursor_image *image = output_cursor->xcursor->images[i];
 
 	struct wlr_buffer *buffer = wlr_xcursor_image_get_buffer(image);
-	wlr_output_cursor_set_buffer(output_cursor->output_cursor, buffer, image->hotspot_x, image->hotspot_y);
+	// XCursor images never change, so their rendered cursor images are cached.
+	output_cursor_set_immutable_buffer(output_cursor->output_cursor, buffer,
+		image->hotspot_x, image->hotspot_y);
 
 	output_cursor->xcursor_index = i;
 
@@ -521,7 +523,7 @@ static void cursor_output_cursor_update(struct wlr_cursor_output_cursor *output_
 
 		output_cursor_set_texture(output_cursor->output_cursor, texture, true,
 			&src_box, dst_width, dst_height, WL_OUTPUT_TRANSFORM_NORMAL,
-			hotspot_x, hotspot_y, NULL, 0);
+			hotspot_x, hotspot_y, NULL, 0, NULL);
 	} else if (cur->surface != NULL) {
 		struct wlr_surface *surface = cur->surface;
 
@@ -545,7 +547,7 @@ static void cursor_output_cursor_update(struct wlr_cursor_output_cursor *output_
 
 		output_cursor_set_texture(output_cursor->output_cursor, texture, false,
 			&src_box, dst_width, dst_height, surface->current.transform,
-			hotspot_x, hotspot_y, wait_timeline, wait_point);
+			hotspot_x, hotspot_y, wait_timeline, wait_point, NULL);
 
 		if (syncobj_surface_state != NULL &&
 				surface->buffer != NULL && surface->buffer->source != NULL &&

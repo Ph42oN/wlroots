@@ -54,6 +54,11 @@ struct wlr_output_cursor {
 	struct {
 		struct wl_listener renderer_destroy;
 		struct wlr_color_transform *color_transform;
+
+		// The buffer the texture was created from, if its contents never
+		// change, NULL otherwise. Rendered images of such buffers are cached.
+		struct wlr_buffer *immutable_source;
+		struct wl_listener immutable_source_destroy;
 	} WLR_PRIVATE;
 };
 

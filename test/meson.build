@@ -36,6 +36,11 @@ test(
 	),
 )
 
+test(
+	'cursor-cache',
+	executable('test-cursor-cache', 'test_cursor_cache.c', dependencies: wlroots),
+)
+
 benchmark(
 	'scene',
 	executable('bench-scene', 'bench_scene.c', dependencies: wlroots),
