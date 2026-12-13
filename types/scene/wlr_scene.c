@@ -31,10 +31,23 @@
 #define DMABUF_FEEDBACK_DEBOUNCE_FRAMES  30
 #define HIGHLIGHT_DAMAGE_FADEOUT_TIME   250
 
+bool scene_node_is_tree(const struct wlr_scene_node *node) {
+	return node->type == WLR_SCENE_NODE_TREE ||
+		node->type == WLR_SCENE_NODE_TRANSFORM;
+}
+
 struct wlr_scene_tree *wlr_scene_tree_from_node(struct wlr_scene_node *node) {
-	assert(node->type == WLR_SCENE_NODE_TREE);
+	assert(scene_node_is_tree(node));
 	struct wlr_scene_tree *tree = wl_container_of(node, tree, node);
 	return tree;
+}
+
+struct wlr_scene_transform *wlr_scene_transform_from_node(
+		struct wlr_scene_node *node) {
+	assert(node->type == WLR_SCENE_NODE_TRANSFORM);
+	struct wlr_scene_transform *transform =
+		wl_container_of(node, transform, tree.node);
+	return transform;
 }
 
 struct wlr_scene_rect *wlr_scene_rect_from_node(struct wlr_scene_node *node) {
@@ -52,7 +65,7 @@ struct wlr_scene_buffer *wlr_scene_buffer_from_node(
 
 struct wlr_scene *scene_node_get_root(struct wlr_scene_node *node) {
 	struct wlr_scene_tree *tree;
-	if (node->type == WLR_SCENE_NODE_TREE) {
+	if (scene_node_is_tree(node)) {
 		tree = wlr_scene_tree_from_node(node);
 	} else {
 		tree = node->parent;
@@ -65,8 +78,52 @@ struct wlr_scene *scene_node_get_root(struct wlr_scene_node *node) {
 	return scene;
 }
 
+static struct wlr_scene_transform *scene_node_get_nearest_non_empty_transform(
+	struct wlr_scene_node *node) {
+	while (node->parent != NULL) {
+		node = &node->parent->node;
+
+		if (node->type != WLR_SCENE_NODE_TRANSFORM) {
+			continue;
+		}
+
+		struct wlr_scene_transform *transform = wlr_scene_transform_from_node(node);
+		if (!wlr_box_empty(&transform->dst_box)) {
+			return transform;
+		}
+	}
+
+	return NULL;
+}
+
+static void _scene_node_invalidate_layout(struct wlr_scene_node *node) {
+	if (!node->enabled || !node->layout.valid) {
+		return;
+	}
+	if (scene_node_is_tree(node)) {
+		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &scene_tree->children, link) {
+			_scene_node_invalidate_layout(child);
+		}
+	}
+	node->layout.valid = false;
+}
+
+static void scene_node_invalidate_layout(struct wlr_scene_node *node) {
+	// If the node is inside a dst_box transform, changes to this node's layout
+	// also affect the transform node's source box
+	struct wlr_scene_transform *transform =
+		scene_node_get_nearest_non_empty_transform(node);
+	if (transform) {
+		_scene_node_invalidate_layout(&transform->tree.node);
+	} else {
+		_scene_node_invalidate_layout(node);
+	}
+}
+
 static void scene_node_invalidate_bounding_box(struct wlr_scene_node *node) {
-	if (node->type == WLR_SCENE_NODE_TREE) {
+	if (scene_node_is_tree(node)) {
 		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
 		tree->bounding_box_valid = false;
 		tree->bounding_box = (struct wlr_box){0};
@@ -77,7 +134,33 @@ static void scene_node_invalidate_bounding_box(struct wlr_scene_node *node) {
 	}
 }
 
-static bool scene_node_get_bounding_box(struct wlr_scene_node *node,
+static bool scene_node_get_bounding_box_unscaled(struct wlr_scene_node *node,
+		struct wlr_box *box);
+
+static void scene_tree_get_bounding_box_unscaled(struct wlr_scene_tree *scene_tree,
+		struct wlr_box *box) {
+	if (scene_tree->bounding_box_valid) {
+		*box = scene_tree->bounding_box;
+		return;
+	}
+
+	struct wlr_scene_node *child;
+	scene_tree->bounding_box = (struct wlr_box){0};
+
+	wl_list_for_each(child, &scene_tree->children, link) {
+		struct wlr_box child_box;
+		scene_node_get_bounding_box_unscaled(child, &child_box);
+		child_box.x += child->x;
+		child_box.y += child->y;
+		wlr_box_bounds(&scene_tree->bounding_box,
+			&scene_tree->bounding_box, &child_box);
+	}
+
+	scene_tree->bounding_box_valid = true;
+	*box = scene_tree->bounding_box;
+}
+
+static bool scene_node_get_bounding_box_unscaled(struct wlr_scene_node *node,
 		struct wlr_box *box) {
 	*box = (struct wlr_box){0};
 	if (!node->enabled) {
@@ -85,24 +168,17 @@ static bool scene_node_get_bounding_box(struct wlr_scene_node *node,
 	}
 
 	switch (node->type) {
+	case WLR_SCENE_NODE_TRANSFORM:;
+		struct wlr_scene_transform *scene_transform =
+			wlr_scene_transform_from_node(node);
+		if (!wlr_box_empty(&scene_transform->dst_box)) {
+			*box = scene_transform->dst_box;
+			break;
+		}
+		// fallthrough
 	case WLR_SCENE_NODE_TREE:;
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
-		if (!scene_tree->bounding_box_valid) {
-			struct wlr_scene_node *child;
-			scene_tree->bounding_box = (struct wlr_box){0};
-
-			wl_list_for_each(child, &scene_tree->children, link) {
-				struct wlr_box child_box;
-				scene_node_get_bounding_box(child, &child_box);
-				child_box.x += child->x;
-				child_box.y += child->y;
-				wlr_box_bounds(&scene_tree->bounding_box,
-						&scene_tree->bounding_box, &child_box);
-			}
-
-			scene_tree->bounding_box_valid = true;
-		}
-		wlr_box_bounds(box, box, &scene_tree->bounding_box);
+		scene_tree_get_bounding_box_unscaled(scene_tree, box);
 		break;
 	case WLR_SCENE_NODE_BUFFER:;
 		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
@@ -133,17 +209,111 @@ static bool scene_node_get_bounding_box(struct wlr_scene_node *node,
 	return !wlr_box_empty(box);
 }
 
+static void scene_node_update_layout(struct wlr_scene_node *node);
+
+static void scene_node_get_scale(struct wlr_scene_node *node, double *h, double *v) {
+	assert(node);
+	scene_node_update_layout(node);
+	*h = node->layout.scale.h;
+	*v = node->layout.scale.v;
+}
+
+static bool scene_node_get_bounding_box(struct wlr_scene_node *node,
+		struct wlr_fbox *fbox) {
+	struct wlr_box box;
+	bool result = scene_node_get_bounding_box_unscaled(node, &box);
+	double h_scale, v_scale;
+	scene_node_get_scale(node, &h_scale, &v_scale);
+	fbox->width = box.width * h_scale;
+	fbox->height = box.height * v_scale;
+	fbox->x = box.x * h_scale;
+	fbox->y = box.y * v_scale;
+	return result;
+}
+
+static void scene_node_update_layout(struct wlr_scene_node *node) {
+	if (node->layout.valid) {
+		return;
+	}
+
+	bool enabled = node->enabled;
+	double lx = node->x, ly = node->y;
+	double h_scale = 1.0, v_scale = 1.0;
+
+	if (node->parent) {
+		struct wlr_scene_node *parent = &node->parent->node;
+		scene_node_update_layout(parent);
+
+		enabled = enabled && parent->layout.enabled;
+
+		// The scale that the grandparent applies to parent
+		h_scale = parent->layout.scale.h;
+		v_scale = parent->layout.scale.v;
+
+		double ox = parent->layout.coords.x;
+		double oy = parent->layout.coords.y;
+
+		if (parent->type == WLR_SCENE_NODE_TRANSFORM) {
+			const struct wlr_box *dst_box =
+				&wlr_scene_transform_from_node(parent)->dst_box;
+
+			if (!wlr_box_empty(dst_box)) {
+				// Let the grandparent scale the position of dst_box
+				ox += h_scale * dst_box->x;
+				oy += v_scale * dst_box->y;
+
+				// This is the non-transformed source box
+				struct wlr_box src_box;
+				scene_tree_get_bounding_box_unscaled(node->parent, &src_box);
+				if (!wlr_box_empty(&src_box)) {
+					// The scale that parent applies to node
+					h_scale *= (double)dst_box->width / src_box.width;
+					v_scale *= (double)dst_box->height / src_box.height;
+				}
+
+				// src_box (the combination of node and its siblings) should
+				// fill dst_box, so if it is offset within parent, we need to
+				// subtract the offset; also within parent's coordinate space.
+				ox -= h_scale * src_box.x;
+				oy -= v_scale * src_box.y;
+			}
+		}
+
+		lx = lx * h_scale + ox;
+		ly = ly * v_scale + oy;
+	}
+
+	node->layout.coords.x = lx;
+	node->layout.coords.y = ly;
+	node->layout.scale.h = h_scale;
+	node->layout.scale.v = v_scale;
+	node->layout.enabled = enabled;
+	node->layout.valid = true;
+}
+
+static bool scene_node_coords(struct wlr_scene_node *node,
+		double *lx_ptr, double *ly_ptr) {
+	assert(node);
+	scene_node_update_layout(node);
+	*lx_ptr = node->layout.coords.x;
+	*ly_ptr = node->layout.coords.y;
+	return node->layout.enabled;
+}
+
 bool scene_node_get_extents(struct wlr_scene_node *node, struct wlr_box *box) {
 	*box = (struct wlr_box){0};
-	int lx, ly;
-	if (!wlr_scene_node_coords(node, &lx, &ly)) {
+	double lx, ly;
+	if (!scene_node_coords(node, &lx, &ly)) {
 		return false;
 	}
-	if (!scene_node_get_bounding_box(node, box)) {
+	struct wlr_fbox fbox;
+	if (!scene_node_get_bounding_box(node, &fbox)) {
 		return false;
 	}
-	box->x += lx;
-	box->y += ly;
+	box->x = round(fbox.x + lx);
+	box->y = round(fbox.y + ly);
+	box->width = round(fbox.x + lx + fbox.width) - box->x;
+	box->height = round(fbox.y + ly + fbox.height) - box->y;
 	return true;
 }
 
@@ -155,6 +325,7 @@ static void scene_node_init(struct wlr_scene_node *node,
 		.enabled = true,
 	};
 
+	scene_node_invalidate_layout(node);
 	scene_node_invalidate_bounding_box(node);
 
 	wl_list_init(&node->link);
@@ -205,7 +376,7 @@ void wlr_scene_node_destroy(struct wlr_scene_node *node) {
 		assert(wl_list_empty(&scene_buffer->events.outputs_update.listener_list));
 		assert(wl_list_empty(&scene_buffer->events.output_sample.listener_list));
 		assert(wl_list_empty(&scene_buffer->events.frame_done.listener_list));
-	} else if (node->type == WLR_SCENE_NODE_TREE) {
+	} else if (scene_node_is_tree(node)) {
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 
 		if (scene_tree == &scene->tree) {
@@ -285,51 +456,57 @@ struct wlr_scene_tree *wlr_scene_tree_create(struct wlr_scene_tree *parent) {
 	return tree;
 }
 
-static bool _scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
-		scene_node_box_iterator_func_t iterator, void *user_data, int lx, int ly) {
+struct wlr_scene_transform *wlr_scene_transform_create(
+		struct wlr_scene_tree *parent) {
+	assert(parent);
+
+	struct wlr_scene_transform *transform = calloc(1, sizeof(*transform));
+	if (transform == NULL) {
+		return NULL;
+	}
+
+	scene_tree_init(&transform->tree, parent);
+	transform->node.type = WLR_SCENE_NODE_TRANSFORM;
+
+	return transform;
+}
+
+bool scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
+		scene_node_box_iterator_func_t iterator, void *user_data) {
 	if (!node->enabled) {
 		return false;
 	}
 
-	struct wlr_box bounding_box;
-	scene_node_get_bounding_box(node, &bounding_box);
-	bounding_box.x += lx;
-	bounding_box.y += ly;
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
 
-	if (!wlr_box_intersects(&bounding_box, box)) {
+	if (!wlr_box_intersects(&extents, box)) {
 		return false;
 	}
 
 	switch (node->type) {
-	case WLR_SCENE_NODE_TREE:;
+	case WLR_SCENE_NODE_TREE:
+	case WLR_SCENE_NODE_TRANSFORM:;
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each_reverse(child, &scene_tree->children, link) {
-			if (_scene_nodes_in_box(child, box, iterator, user_data, lx + child->x, ly + child->y)) {
+			if (scene_nodes_in_box(child, box, iterator, user_data)) {
 				return true;
 			}
 		}
 		break;
 	case WLR_SCENE_NODE_RECT:
 	case WLR_SCENE_NODE_BUFFER:;
-		return iterator(node, lx, ly, user_data);
+		return iterator(node, user_data);
 	}
 
 	return false;
 }
 
-bool scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
-		scene_node_box_iterator_func_t iterator, void *user_data) {
-	int x, y;
-	wlr_scene_node_coords(node, &x, &y);
-
-	return _scene_nodes_in_box(node, box, iterator, user_data, x, y);
-}
-
-static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+static void scene_node_opaque_region(struct wlr_scene_node *node,
 		pixman_region32_t *opaque) {
-	int width, height;
-	scene_node_get_size(node, &width, &height);
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
 
 	if (node->type == WLR_SCENE_NODE_RECT) {
 		struct wlr_scene_rect *scene_rect = wlr_scene_rect_from_node(node);
@@ -348,15 +525,32 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
 		}
 
 		if (!scene_buffer->buffer_is_opaque) {
-			pixman_region32_copy(opaque, &scene_buffer->opaque_region);
-			pixman_region32_intersect_rect(opaque, opaque, 0, 0, width, height);
-			pixman_region32_translate(opaque, x, y);
+			struct wlr_box box;
+			scene_node_get_bounding_box_unscaled(node, &box);
+			double h_scale, v_scale;
+			scene_node_get_scale(node, &h_scale, &v_scale);
+
+			// Scaling the opaque region directly may expand it which would mark
+			// parts that are not fully opaque as such. The inverse is scaled
+			// instead.
+			pixman_region32_t transparent;
+			pixman_region32_init_rect(&transparent, 0, 0, box.width, box.height);
+			pixman_region32_subtract(&transparent, &transparent,
+				&scene_buffer->opaque_region);
+			wlr_region_scale_xy(&transparent, &transparent, h_scale, v_scale);
+
+			pixman_region32_union_rect(opaque, opaque, 0, 0,
+				extents.width, extents.height);
+			pixman_region32_subtract(opaque, opaque, &transparent);
+			pixman_region32_fini(&transparent);
+
+			pixman_region32_translate(opaque, extents.x, extents.y);
 			return;
 		}
 	}
 
 	pixman_region32_fini(opaque);
-	pixman_region32_init_rect(opaque, x, y, width, height);
+	pixman_region32_init_rect(opaque, extents.x, extents.y, extents.width, extents.height);
 }
 
 struct scene_update_data {
@@ -635,22 +829,21 @@ static void restack_xwayland_surface(struct wlr_scene_node *node,
 }
 #endif
 
-static bool scene_node_update_iterator(struct wlr_scene_node *node,
-		int lx, int ly, void *_data) {
+static bool scene_node_update_iterator(struct wlr_scene_node *node, void *_data) {
 	struct scene_update_data *data = _data;
 
-	struct wlr_box box = { .x = lx, .y = ly };
-	scene_node_get_size(node, &box.width, &box.height);
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
 
 	pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
 	pixman_region32_union(&node->visible, &node->visible, data->visible);
 	pixman_region32_intersect_rect(&node->visible, &node->visible,
-		lx, ly, box.width, box.height);
+		extents.x, extents.y, extents.width, extents.height);
 
 	if (data->calculate_visibility) {
 		pixman_region32_t opaque;
 		pixman_region32_init(&opaque);
-		scene_node_opaque_region(node, lx, ly, &opaque);
+		scene_node_opaque_region(node, &opaque);
 		pixman_region32_subtract(data->visible, data->visible, &opaque);
 		pixman_region32_fini(&opaque);
 	}
@@ -658,7 +851,7 @@ static bool scene_node_update_iterator(struct wlr_scene_node *node,
 	update_node_update_outputs(node, data->outputs, NULL, NULL);
 #if WLR_HAS_XWAYLAND
 	if (data->restack_xwayland_surfaces) {
-		restack_xwayland_surface(node, &box, data);
+		restack_xwayland_surface(node, &extents, data);
 	}
 #endif
 
@@ -671,7 +864,7 @@ static void scene_node_visibility(struct wlr_scene_node *node,
 		return;
 	}
 
-	if (node->type == WLR_SCENE_NODE_TREE) {
+	if (scene_node_is_tree(node)) {
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &scene_tree->children, link) {
@@ -684,23 +877,24 @@ static void scene_node_visibility(struct wlr_scene_node *node,
 }
 
 static void scene_node_boundary_region(struct wlr_scene_node *node,
-		int x, int y, pixman_region32_t *visible) {
+		pixman_region32_t *visible) {
 	if (!node->enabled) {
 		return;
 	}
 
-	if (node->type == WLR_SCENE_NODE_TREE) {
+	if (scene_node_is_tree(node)) {
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &scene_tree->children, link) {
-			scene_node_boundary_region(child, x + child->x, y + child->y, visible);
+			scene_node_boundary_region(child, visible);
 		}
 		return;
 	}
 
-	int width, height;
-	scene_node_get_size(node, &width, &height);
-	pixman_region32_union_rect(visible, visible, x, y, width, height);
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
+	pixman_region32_union_rect(visible, visible, extents.x, extents.y,
+		extents.width, extents.height);
 }
 
 static void scene_update_region(struct wlr_scene *scene,
@@ -732,7 +926,7 @@ static void scene_update_region(struct wlr_scene *scene,
 
 static void scene_node_cleanup_when_disabled(struct wlr_scene_node *node,
 		bool xwayland_restack, struct wl_list *outputs) {
-	if (node->type == WLR_SCENE_NODE_TREE) {
+	if (scene_node_is_tree(node)) {
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &scene_tree->children, link) {
@@ -761,6 +955,18 @@ static void scene_node_cleanup_when_disabled(struct wlr_scene_node *node,
 #endif
 }
 
+static bool scene_transform_update_damage(struct wlr_scene_transform *transform,
+		struct wlr_box *box) {
+	struct wlr_box src_box;
+	scene_tree_get_bounding_box_unscaled(&transform->tree, &src_box);
+	if (wlr_box_equal(&src_box, &transform->damaged_src_box)) {
+		return false;
+	}
+	transform->damaged_src_box = src_box;
+
+	return scene_node_get_extents(&transform->node, box);
+}
+
 /**
  * Updates the nodes visibility, xwayland restacking, send leave/enter events
  * and damages the screen. The damage region is used to not only damage the
@@ -779,12 +985,23 @@ static void scene_node_update(struct wlr_scene_node *node,
 		pixman_region32_t *damage) {
 	struct wlr_scene *scene = scene_node_get_root(node);
 
+	struct wlr_box transform_box;
+	struct wlr_scene_transform *transform =
+		scene_node_get_nearest_non_empty_transform(node);
+	bool transform_damaged = transform &&
+		scene_transform_update_damage(transform, &transform_box);
+
 	int x, y;
 	if (!wlr_scene_node_coords(node, &x, &y)) {
 		// We assume explicit damage on a disabled tree means the node was just
 		// disabled.
 		if (damage) {
 			scene_node_cleanup_when_disabled(node, scene->restack_xwayland_surfaces, &scene->outputs);
+
+			if (transform_damaged) {
+				pixman_region32_union_rect(damage, damage, transform_box.x,
+					transform_box.y, transform_box.width, transform_box.height);
+			}
 
 			scene_update_region(scene, damage);
 			scene_damage_outputs(scene, damage);
@@ -801,10 +1018,15 @@ static void scene_node_update(struct wlr_scene_node *node,
 		damage = &visible;
 	}
 
+	if (transform_damaged) {
+		pixman_region32_union_rect(damage, damage, transform_box.x,
+			transform_box.y, transform_box.width, transform_box.height);
+	}
+
 	pixman_region32_t update_region;
 	pixman_region32_init(&update_region);
 	pixman_region32_copy(&update_region, damage);
-	scene_node_boundary_region(node, x, y, &update_region);
+	scene_node_boundary_region(node, &update_region);
 
 	scene_update_region(scene, &update_region);
 	pixman_region32_fini(&update_region);
@@ -844,6 +1066,7 @@ void wlr_scene_rect_set_size(struct wlr_scene_rect *rect, int width, int height)
 	rect->width = width;
 	rect->height = height;
 
+	scene_node_invalidate_layout(&rect->node);
 	scene_node_invalidate_bounding_box(&rect->node);
 	scene_node_update(&rect->node, NULL);
 }
@@ -869,7 +1092,13 @@ static void scene_buffer_handle_buffer_release(struct wl_listener *listener,
 
 static void scene_buffer_set_buffer(struct wlr_scene_buffer *scene_buffer,
 		struct wlr_buffer *buffer) {
-	scene_node_invalidate_bounding_box(&scene_buffer->node);
+	int width = buffer ? buffer->width : 0;
+	int height = buffer ? buffer->height : 0;
+	if (scene_buffer->buffer_width != width ||
+		scene_buffer->buffer_height != height) {
+		scene_node_invalidate_layout(&scene_buffer->node);
+		scene_node_invalidate_bounding_box(&scene_buffer->node);
+	}
 
 	wl_list_remove(&scene_buffer->buffer_release.link);
 	wl_list_init(&scene_buffer->buffer_release.link);
@@ -1046,6 +1275,11 @@ void wlr_scene_buffer_set_buffer_with_options(struct wlr_scene_buffer *scene_buf
 		scale_y = buffer->height / box.height;
 	}
 
+	double h_scale, v_scale;
+	scene_node_get_scale(&scene_buffer->node, &h_scale, &v_scale);
+	scale_x *= h_scale;
+	scale_y *= v_scale;
+
 	pixman_region32_t trans_damage;
 	pixman_region32_init(&trans_damage);
 	wlr_region_transform(&trans_damage, damage,
@@ -1132,7 +1366,7 @@ void wlr_scene_buffer_set_opaque_region(struct wlr_scene_buffer *scene_buffer,
 
 	pixman_region32_t update_region;
 	pixman_region32_init(&update_region);
-	scene_node_boundary_region(&scene_buffer->node, x, y, &update_region);
+	scene_node_boundary_region(&scene_buffer->node, &update_region);
 	scene_update_region(scene_node_get_root(&scene_buffer->node), &update_region);
 	pixman_region32_fini(&update_region);
 }
@@ -1163,6 +1397,7 @@ void wlr_scene_buffer_set_dest_size(struct wlr_scene_buffer *scene_buffer,
 	scene_buffer->dst_width = width;
 	scene_buffer->dst_height = height;
 
+	scene_node_invalidate_layout(&scene_buffer->node);
 	scene_node_invalidate_bounding_box(&scene_buffer->node);
 	scene_node_update(&scene_buffer->node, NULL);
 }
@@ -1175,6 +1410,7 @@ void wlr_scene_buffer_set_transform(struct wlr_scene_buffer *scene_buffer,
 
 	scene_buffer->transform = transform;
 
+	scene_node_invalidate_layout(&scene_buffer->node);
 	scene_node_invalidate_bounding_box(&scene_buffer->node);
 	scene_node_update(&scene_buffer->node, NULL);
 }
@@ -1269,13 +1505,6 @@ static struct wlr_texture *scene_buffer_get_texture(
 	return texture;
 }
 
-void scene_node_get_size(struct wlr_scene_node *node, int *width, int *height) {
-	struct wlr_box box;
-	scene_node_get_bounding_box(node, &box);
-	*width = box.width;
-	*height = box.height;
-}
-
 void wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled) {
 	if (node->enabled == enabled) {
 		return;
@@ -1288,8 +1517,11 @@ void wlr_scene_node_set_enabled(struct wlr_scene_node *node, bool enabled) {
 		scene_node_visibility(node, &visible);
 	}
 
+	scene_node_invalidate_layout(node);
+
 	node->enabled = enabled;
 
+	scene_node_invalidate_layout(node);
 	scene_node_invalidate_bounding_box(node);
 	scene_node_update(node, &visible);
 }
@@ -1302,6 +1534,7 @@ void wlr_scene_node_set_position(struct wlr_scene_node *node, int x, int y) {
 	node->x = x;
 	node->y = y;
 
+	scene_node_invalidate_layout(node);
 	scene_node_invalidate_bounding_box(node);
 	scene_node_update(node, NULL);
 }
@@ -1373,63 +1606,56 @@ void wlr_scene_node_reparent(struct wlr_scene_node *node,
 		scene_node_visibility(node, &visible);
 	}
 
+	struct wlr_scene_transform *old_transform =
+		scene_node_get_nearest_non_empty_transform(node);
+
+	scene_node_invalidate_layout(node);
 	scene_node_invalidate_bounding_box(node);
 
 	wl_list_remove(&node->link);
 	node->parent = new_parent;
 	wl_list_insert(new_parent->children.prev, &node->link);
 
+	scene_node_invalidate_layout(node);
 	scene_node_invalidate_bounding_box(node);
+
+	struct wlr_box old_transform_box;
+	if (old_transform && scene_transform_update_damage(old_transform, &old_transform_box)) {
+		pixman_region32_union_rect(&visible, &visible, old_transform_box.x,
+			old_transform_box.y, old_transform_box.width,
+			old_transform_box.height);
+	}
+
 	scene_node_update(node, &visible);
 }
 
 bool wlr_scene_node_coords(struct wlr_scene_node *node,
 		int *lx_ptr, int *ly_ptr) {
-	assert(node);
-
-	int lx = 0, ly = 0;
-	bool enabled = true;
-	while (true) {
-		lx += node->x;
-		ly += node->y;
-		enabled = enabled && node->enabled;
-		if (node->parent == NULL) {
-			break;
-		}
-
-		node = &node->parent->node;
-	}
-
-	*lx_ptr = lx;
-	*ly_ptr = ly;
-	return enabled;
-}
-
-static void scene_node_for_each_scene_buffer(struct wlr_scene_node *node,
-		int lx, int ly, wlr_scene_buffer_iterator_func_t user_iterator,
-		void *user_data) {
-	if (!node->enabled) {
-		return;
-	}
-
-	lx += node->x;
-	ly += node->y;
-
-	if (node->type == WLR_SCENE_NODE_BUFFER) {
-		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
-		user_iterator(scene_buffer, lx, ly, user_data);
-	} else if (node->type == WLR_SCENE_NODE_TREE) {
-		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
-		struct wlr_scene_node *child;
-		wl_list_for_each(child, &scene_tree->children, link) {
-			scene_node_for_each_scene_buffer(child, lx, ly, user_iterator, user_data);
-		}
-	}
+	double lx, ly;
+	bool result = scene_node_coords(node, &lx, &ly);
+	*lx_ptr = round(lx);
+	*ly_ptr = round(ly);
+	return result;
 }
 
 void wlr_scene_node_for_each_buffer(struct wlr_scene_node *node,
 		wlr_scene_buffer_iterator_func_t user_iterator, void *user_data) {
-	scene_node_for_each_scene_buffer(node, 0, 0, user_iterator, user_data);
+	if (!node->enabled) {
+		return;
+	}
+
+	if (node->type == WLR_SCENE_NODE_BUFFER) {
+		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
+		int lx, ly;
+		wlr_scene_node_coords(node, &lx, &ly);
+		user_iterator(scene_buffer, lx, ly, user_data);
+	} else if (scene_node_is_tree(node)) {
+		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
+		struct wlr_scene_node *child;
+		wl_list_for_each(child, &scene_tree->children, link) {
+			wlr_scene_node_for_each_buffer(child, user_iterator, user_data);
+		}
+	}
 }
 
 struct node_at_data {
@@ -1438,12 +1664,17 @@ struct node_at_data {
 	struct wlr_scene_node *node;
 };
 
-static bool scene_node_at_iterator(struct wlr_scene_node *node,
-		int lx, int ly, void *data) {
+static bool scene_node_at_iterator(struct wlr_scene_node *node, void *data) {
 	struct node_at_data *at_data = data;
 
-	double rx = at_data->lx - lx;
-	double ry = at_data->ly - ly;
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
+
+	double h_scale, v_scale;
+	scene_node_get_scale(node, &h_scale, &v_scale);
+
+	double rx = (at_data->lx - extents.x) / h_scale;
+	double ry = (at_data->ly - extents.y) / v_scale;
 
 	if (node->type == WLR_SCENE_NODE_BUFFER) {
 		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
@@ -1490,7 +1721,6 @@ struct wlr_scene_node *wlr_scene_node_at(struct wlr_scene_node *node,
 struct render_list_entry {
 	struct wlr_scene_node *node;
 	bool highlight_transparent_region;
-	int x, y;
 };
 
 static float get_luminance_multiplier(const struct wlr_color_luminances *src_lum,
@@ -1512,24 +1742,22 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
 		return;
 	}
 
-	int x = entry->x - data->logical.x;
-	int y = entry->y - data->logical.y;
+	struct wlr_box dst_box;
+	scene_node_get_extents(node, &dst_box);
+	dst_box.x -= data->logical.x;
+	dst_box.y -= data->logical.y;
 
-	struct wlr_box dst_box = {
-		.x = x,
-		.y = y,
-	};
-	scene_node_get_size(node, &dst_box.width, &dst_box.height);
 	transform_output_box(&dst_box, data);
 
 	pixman_region32_t opaque;
 	pixman_region32_init(&opaque);
-	scene_node_opaque_region(node, x, y, &opaque);
+	scene_node_opaque_region(node, &opaque);
 	logical_to_buffer_coords(&opaque, data, false);
 	pixman_region32_subtract(&opaque, &render_region, &opaque);
 
 	switch (node->type) {
 	case WLR_SCENE_NODE_TREE:
+	case WLR_SCENE_NODE_TRANSFORM:
 		assert(false);
 		break;
 	case WLR_SCENE_NODE_RECT:;
@@ -1727,7 +1955,7 @@ static const struct wlr_addon_interface output_addon_impl = {
 static void scene_node_output_update(struct wlr_scene_node *node,
 		struct wl_list *outputs, struct wlr_scene_output *ignore,
 		struct wlr_scene_output *force) {
-	if (node->type == WLR_SCENE_NODE_TREE) {
+	if (scene_node_is_tree(node)) {
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &scene_tree->children, link) {
@@ -1944,7 +2172,7 @@ void wlr_scene_output_set_position(struct wlr_scene_output *scene_output,
 }
 
 static bool scene_node_invisible(struct wlr_scene_node *node) {
-	if (node->type == WLR_SCENE_NODE_TREE) {
+	if (scene_node_is_tree(node)) {
 		return true;
 	} else if (node->type == WLR_SCENE_NODE_RECT) {
 		struct wlr_scene_rect *rect = wlr_scene_rect_from_node(node);
@@ -1977,7 +2205,7 @@ static bool scene_buffer_is_black_opaque(struct wlr_scene_buffer *scene_buffer) 
 }
 
 static bool construct_render_list_iterator(struct wlr_scene_node *node,
-		int lx, int ly, void *_data) {
+		void *_data) {
 	struct render_list_constructor_data *data = _data;
 
 	if (scene_node_invisible(node)) {
@@ -2027,8 +2255,6 @@ static bool construct_render_list_iterator(struct wlr_scene_node *node,
 
 	*entry = (struct render_list_entry){
 		.node = node,
-		.x = lx,
-		.y = ly,
 		.highlight_transparent_region = data->highlight_transparent_region,
 	};
 
@@ -2180,11 +2406,10 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
 		pending.buffer_src_box = buffer->src_box;
 	}
 
-	// Translate the position from scene coordinates to output coordinates
-	pending.buffer_dst_box.x = entry->x - scene_output->x;
-	pending.buffer_dst_box.y = entry->y - scene_output->y;
+	scene_node_get_extents(node, &pending.buffer_dst_box);
+	pending.buffer_dst_box.x -= scene_output->x;
+	pending.buffer_dst_box.y -= scene_output->y;
 
-	scene_node_get_size(node, &pending.buffer_dst_box.width, &pending.buffer_dst_box.height);
 	transform_output_box(&pending.buffer_dst_box, data);
 
 	struct wlr_buffer *wlr_buffer = buffer->buffer;
@@ -2610,7 +2835,7 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
 			// rendering in that black rect region, consider the node's visibility.
 			pixman_region32_t opaque;
 			pixman_region32_init(&opaque);
-			scene_node_opaque_region(entry->node, entry->x, entry->y, &opaque);
+			scene_node_opaque_region(entry->node, &opaque);
 			pixman_region32_intersect(&opaque, &opaque, &entry->node->visible);
 
 			pixman_region32_translate(&opaque, -scene_output->x, -scene_output->y);
@@ -2732,7 +2957,7 @@ static void scene_node_send_frame_done(struct wlr_scene_node *node,
 			.when = *now,
 		};
 		wlr_scene_buffer_send_frame_done(scene_buffer, &event);
-	} else if (node->type == WLR_SCENE_NODE_TREE) {
+	} else if (scene_node_is_tree(node)) {
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &scene_tree->children, link) {
@@ -2748,29 +2973,28 @@ void wlr_scene_output_send_frame_done(struct wlr_scene_output *scene_output,
 }
 
 static void scene_output_for_each_scene_buffer(const struct wlr_box *output_box,
-		struct wlr_scene_node *node, int lx, int ly,
+		struct wlr_scene_node *node,
 		wlr_scene_buffer_iterator_func_t user_iterator, void *user_data) {
 	if (!node->enabled) {
 		return;
 	}
 
-	lx += node->x;
-	ly += node->y;
+	struct wlr_box extents;
+	scene_node_get_extents(node, &extents);
+
+	if (!wlr_box_intersects(output_box, &extents)) {
+		return;
+	}
 
 	if (node->type == WLR_SCENE_NODE_BUFFER) {
-		struct wlr_box node_box = { .x = lx, .y = ly };
-		scene_node_get_size(node, &node_box.width, &node_box.height);
-
-		if (wlr_box_intersects(output_box, &node_box)) {
-			struct wlr_scene_buffer *scene_buffer =
-				wlr_scene_buffer_from_node(node);
-			user_iterator(scene_buffer, lx, ly, user_data);
-		}
-	} else if (node->type == WLR_SCENE_NODE_TREE) {
+		struct wlr_scene_buffer *scene_buffer =
+			wlr_scene_buffer_from_node(node);
+		user_iterator(scene_buffer, extents.x, extents.y, user_data);
+	} else if (scene_node_is_tree(node)) {
 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &scene_tree->children, link) {
-			scene_output_for_each_scene_buffer(output_box, child, lx, ly,
+			scene_output_for_each_scene_buffer(output_box, child,
 				user_iterator, user_data);
 		}
 	}
@@ -2781,6 +3005,27 @@ void wlr_scene_output_for_each_buffer(struct wlr_scene_output *scene_output,
 	struct wlr_box box = { .x = scene_output->x, .y = scene_output->y };
 	wlr_output_effective_resolution(scene_output->output,
 		&box.width, &box.height);
-	scene_output_for_each_scene_buffer(&box, &scene_output->scene->tree.node, 0, 0,
+	scene_output_for_each_scene_buffer(&box, &scene_output->scene->tree.node,
 		iterator, user_data);
+}
+
+void wlr_scene_transform_set_dst_box(struct wlr_scene_transform *transform,
+		const struct wlr_box *box) {
+	transform->dst_box = *box;
+
+	scene_node_invalidate_layout(&transform->node);
+	scene_node_invalidate_bounding_box(&transform->node);
+	scene_tree_get_bounding_box_unscaled(&transform->tree,
+		&transform->damaged_src_box);
+	scene_node_update(&transform->node, NULL);
+}
+
+void wlr_scene_node_get_source_box(struct wlr_scene_node *node, struct wlr_box *box) {
+	// We are interested in the pre-transform bounding box
+	if (node->type == WLR_SCENE_NODE_TRANSFORM) {
+		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
+		scene_tree_get_bounding_box_unscaled(scene_tree, box);
+	} else {
+		scene_node_get_bounding_box_unscaled(node, box);
+	}
 }
